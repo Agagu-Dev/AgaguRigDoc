@@ -62,7 +62,7 @@ function Find-Issues($rows, [bool]$checkGap) {
 
     $gpuMax = ($gpu | Measure-Object -Maximum).Maximum
     if (($gpu | Where-Object { $_ -ge $GPU_WARN }).Count -ge $SUSTAIN) {
-        $issues += @{ Key='gpu_hot'; Title="顯卡過熱：最高 $gpuMax°C"
+        $issues += @{ Key='gpu_hot'; Title="顯卡／晶片過熱：最高 $gpuMax°C"
             Body='已達降頻溫度。切到「平衡/靜音」模式或降 GPU 功耗，並改善通風。'
             Detail='解法：1) 改用「平衡」效能模式，或在 GPU 設定降低功耗上限/鎖幀（遊戲開垂直同步或限 FPS）2) 使用散熱墊、墊高後方 3) 若長期都這樣，可能需清灰（約一年一次）' }
     }
