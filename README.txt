@@ -44,6 +44,35 @@ logs\temps-YYYY-MM.csv（每月一個檔）
 注意：排程以 SYSTEM 建立，一般權限的 PowerShell 用 Get-ScheduledTask 會看不到，屬正常。
 注意：.ps1 含中文，必須存成 UTF-8「含 BOM」，否則 Windows PowerShell 5.1 會讀錯而漏記欄位。
 
+【在其他電腦使用】
+儲存庫：https://github.com/Agagu-Dev/HWMonitor（公開）
+⚠ 一定要用「分享版」資料夾。根目錄的腳本是寫死這台筆電路徑（C:\Users\Agagu）的版本。
+
+● 有 Claude Code 的電腦 — 安裝時貼這段：
+---------------------------------------------------------------
+幫我安裝這個效能監控工具：https://github.com/Agagu-Dev/HWMonitor
+
+1. 用 git clone 下載到使用者資料夾底下的 HWMonitor-src
+2. 只用裡面「分享版」資料夾的版本（根目錄的腳本是寫死另一台電腦路徑的，不要用）
+3. 先讀「分享版/說明.txt」和 files 裡的腳本，看懂再安裝
+4. 安裝需要系統管理員權限，請叫我自己去點「分享版/安裝.bat」並按「是」，不要自己提權
+5. 我安裝完後，幫我確認三個排程 HWMonitor-Temps / AlertCheck / DailyReport 都存在、logs 資料夾有開始記錄
+6. 跟我說這台電腦的顯卡溫度、SSD 溫度能不能讀到
+---------------------------------------------------------------
+
+● 用一陣子後想看分析 — 貼這段：
+---------------------------------------------------------------
+幫我分析 %USERPROFILE%\HWMonitor\logs 裡的溫度和效能記錄（temps-*.csv、alerts.log、daily-report.txt），
+告訴我溫度、記憶體有沒有異常，以及要怎麼改善。
+---------------------------------------------------------------
+
+● 沒有 Claude 的電腦（不用登入 GitHub）：
+  1. 打開上面的網址 → 綠色「Code」→「Download ZIP」
+  2. 解壓縮 → 進「分享版」→ 點兩下「安裝.bat」→ 按「是」
+  3. 看到「安裝完成！」與測試通知即可；桌面會多一個「即時效能監控」
+
+● 注意：非 NVIDIA 顯卡讀不到顯卡溫度，屬正常；其他功能照常。
+
 【當時的健檢結論（2026-11-17）】
 機型：ASUS TUF Gaming A16 FA608PP / Ryzen 9 8940HX / RTX 5070 Laptop 8GB / WD SN5000S 512GB
 - RAM：只有 1 條 16GB（Samsung M425R2GA3EB0-CWM, DDR5-5600），單通道且常滿載
