@@ -1,0 +1,53 @@
+HWMonitor — 筆電溫度監看（2026-11-17 建立）
+==================================================
+
+【這是什麼】
+Windows 排程「HWMonitor-Temps」以 SYSTEM 身分每分鐘執行一次 log-temps.ps1，
+在背景記錄硬體狀態，用來判斷 SSD 是否常超過 80°C、需不需要加散熱片。
+消耗：每分鐘約 2～5 秒的輕量程式，平時不佔記憶體，一個月約 3MB。
+
+【記錄檔】
+logs\temps-YYYY-MM.csv（每月一個檔）
+欄位：Time, SSD_C, SSD_MaxC, CPU_Load, GPU_C, GPU_Load, GPU_W, AC, Battery, FreeRAM_MB
+  - 用電池時 GPU 欄位會空白（刻意不喚醒獨顯）
+  - SSD_MaxC 是 SSD 自己記錄的歷史最高溫（建立時已是 84°C）
+
+【異常提醒】（2026-11-17 加入，alert-check.ps1，以你的帳號執行，不需管理員）
+- 排程 HWMonitor-AlertCheck：每 15 分鐘檢查最近 15 分鐘，有異常就跳 Windows 通知
+  （同一種問題 3 小時內不重複提醒；點通知可開啟 logs\alerts.log 看完整解決方案）
+- 排程 HWMonitor-DailyReport：每天 22:00 統計當天，寫入 logs\daily-report.txt；
+  有異常才跳通知，正常就安靜記錄
+- 偵測項目與門檻（可在 alert-check.ps1 開頭修改）：
+    SSD 持續 ≥80°C 警告、任一筆 ≥85°C 危險
+    GPU 持續 ≥87°C（降頻溫度）
+    可用記憶體持續 <500MB
+    溫度記錄超過 20 分鐘沒更新（監看停了）
+- 測試通知：powershell -ExecutionPolicy Bypass -File C:\Users\Agagu\HWMonitor\alert-check.ps1 -Test
+- 停用提醒（一般 PowerShell 即可）：
+    Unregister-ScheduledTask -TaskName HWMonitor-AlertCheck,HWMonitor-DailyReport -Confirm:$false
+
+【保持常開設定】（2026-11-27，為了讓 Discord／遠端一直在線）
+- 插電時螢幕永不關閉（powercfg /change monitor-timeout-ac 0）；睡眠、休眠逾時都是「永不」
+- 已停用排程 Arknights-Night-Sleep（明日方舟專案每晚 00:20 讓電腦睡眠的那個）
+  恢復：Enable-ScheduledTask -TaskName Arknights-Night-Sleep
+- keep-on-admin.ps1（系統管理員執行）：更新不自動重開、關閉休眠；檔案內有還原指令
+- 睡眠時網路會斷（新式待命，斷網版本），Discord／遠端都會離線
+
+【之後要做的事】
+用 1～2 週（涵蓋遊戲、MuMu、AI 生成）後，跟 Claude 說：
+  「幫我分析 C:\Users\Agagu\HWMonitor 的溫度記錄」
+
+【停用 / 移除】（以系統管理員開 PowerShell）
+  Unregister-ScheduledTask -TaskName HWMonitor-Temps -Confirm:$false
+重新安裝：
+  powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\Agagu\HWMonitor\install-task.ps1
+注意：排程以 SYSTEM 建立，一般權限的 PowerShell 用 Get-ScheduledTask 會看不到，屬正常。
+注意：.ps1 含中文，必須存成 UTF-8「含 BOM」，否則 Windows PowerShell 5.1 會讀錯而漏記欄位。
+
+【當時的健檢結論（2026-11-17）】
+機型：ASUS TUF Gaming A16 FA608PP / Ryzen 9 8940HX / RTX 5070 Laptop 8GB / WD SN5000S 512GB
+- RAM：只有 1 條 16GB（Samsung M425R2GA3EB0-CWM, DDR5-5600），單通道且常滿載
+  → 建議補同型號 16GB 成雙通道 32GB；若要玩 AI 影片則建議直接換 2×32GB = 64GB
+- 電池：健康度約 98%，G-Helper 已設充電上限 80%
+- SSD：磨耗 0%，目前約 44°C，歷史最高 84°C
+- 顯卡：筆電無法升級；AI 影片 8GB VRAM 可用 ComfyUI + GGUF/FP8 量化模型 + offload
