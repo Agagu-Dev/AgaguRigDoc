@@ -1,2 +1,2 @@
 @echo off
-powershell -NoProfile -ExecutionPolicy Bypass -File "%USERPROFILE%\HWMonitor\uninstall.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%USERPROFILE%\RigDoc\uninstall.ps1"

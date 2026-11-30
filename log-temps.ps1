@@ -28,9 +28,22 @@ if ($ac -eq 1) {
     }
 }
 
+# CPU 溫度：Windows 溫度區（ACPI Thermal Zone），取所有區的最高值。
+# 是主機板量到的 CPU 附近溫度，不是晶片核心溫度；讀不到就留空。
+$cpuT = ''
+$z = Get-CimInstance Win32_PerfFormattedData_Counters_ThermalZoneInformation |
+     ForEach-Object { [int]$_.Temperature - 273 } | Where-Object { $_ -gt 0 -and $_ -lt 125 } |
+     Measure-Object -Maximum
+if ($z.Count) { $cpuT = $z.Maximum }
+
+$hdr = 'Time,SSD_C,SSD_MaxC,CPU_Load,GPU_C,GPU_Load,GPU_W,AC,Battery,FreeRAM_MB,CPU_C'
 if (-not (Test-Path $file)) {
-    'Time,SSD_C,SSD_MaxC,CPU_Load,GPU_C,GPU_Load,GPU_W,AC,Battery,FreeRAM_MB' | Out-File $file -Encoding utf8
+    $hdr | Out-File $file -Encoding utf8
+} elseif ((Get-Content $file -TotalCount 1 -Encoding UTF8) -notmatch 'CPU_C') {
+    # 舊版記錄檔沒有 CPU_C 欄：只換標題列，舊資料該欄留空
+    $all = @(Get-Content $file -Encoding UTF8); $all[0] = $hdr
+    $all | Out-File $file -Encoding utf8
 }
-('{0:yyyy-MM-dd HH:mm:ss},{1},{2},{3},{4},{5},{6},{7},{8},{9}' -f (Get-Date),
-    $ssd.Temperature, $ssd.TemperatureMax, $cpu, $gT, $gU, $gW, $ac, $batt, $freeMB) |
+('{0:yyyy-MM-dd HH:mm:ss},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10}' -f (Get-Date),
+    $ssd.Temperature, $ssd.TemperatureMax, $cpu, $gT, $gU, $gW, $ac, $batt, $freeMB, $cpuT) |
     Out-File $file -Append -Encoding utf8

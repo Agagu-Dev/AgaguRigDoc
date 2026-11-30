@@ -14,7 +14,8 @@ $state   = Join-Path $logDir 'alert-state.json'
 # ===== 門檻（可自行調整）=====
 $SSD_WARN = 80   # SSD 持續 ≥ 此溫度 → 警告
 $SSD_CRIT = 85   # SSD 任一筆 ≥ 此溫度 → 危險
-$GPU_WARN = 87   # GPU 持續 ≥ 此溫度 → 警告（RTX 50 筆電約 87°C 開始降頻）
+$CPU_WARN = 95   # CPU 持續 ≥ 此溫度 → 警告（溫度區數值，接近降頻）
+$GPU_WARN = 87  # GPU 持續 ≥ 此溫度 → 警告（RTX 50 筆電約 87°C 開始降頻）
 $RAM_LOW  = 500  # 可用記憶體持續 < 此 MB → 警告
 $SUSTAIN  = 3    # 「持續」= 至少幾筆（每分鐘一筆）
 $COOLDOWN_HOURS = 3
@@ -48,6 +49,7 @@ function Find-Issues($rows, [bool]$checkGap) {
     $ssd = @($rows | ForEach-Object { Num $_.SSD_C } | Where-Object { $_ -ne $null })
     $gpu = @($rows | ForEach-Object { Num $_.GPU_C } | Where-Object { $_ -ne $null })
     $ram = @($rows | ForEach-Object { Num $_.FreeRAM_MB } | Where-Object { $_ -ne $null })
+    $cpuT = @($rows | ForEach-Object { Num $_.CPU_C } | Where-Object { $_ -ne $null })
 
     $ssdMax = ($ssd | Measure-Object -Maximum).Maximum
     if ($ssdMax -ge $SSD_CRIT) {
@@ -58,6 +60,13 @@ function Find-Issues($rows, [bool]$checkGap) {
         $issues += @{ Key='ssd_warn'; Title="SSD 溫度偏高：最高 $ssdMax°C"
             Body='持續 80°C 以上。檢查是否在大量寫入，並讓筆電底部通風。'
             Detail='解法：1) 工作管理員 → 磁碟欄排序，找出大量寫入的程式 2) 筆電底部保持通風、勿放床或軟墊上 3) 若經常發生，考慮加 M.2 散熱片' }
+    }
+
+    $cpuMax = ($cpuT | Measure-Object -Maximum).Maximum
+    if (($cpuT | Where-Object { $_ -ge $CPU_WARN }).Count -ge $SUSTAIN) {
+        $issues += @{ Key='cpu_hot'; Title="CPU 過熱：最高 $cpuMax°C"
+            Body='CPU 已接近降頻溫度。G-Helper 切「平衡/靜音」，並讓進風口保持通風。'
+            Detail='解法：1) G-Helper 改「平衡」模式或降低 CPU 功耗上限 2) 筆電放硬桌面、墊高後方或用散熱墊 3) 沒在跑重度工作也常這麼燙，可能是灰塵堵住或散熱膏老化，建議清灰／換散熱膏' }
     }
 
     $gpuMax = ($gpu | Measure-Object -Maximum).Maximum
@@ -118,7 +127,8 @@ if ($Mode -eq 'Daily') {
         $v = @($rows | ForEach-Object { Num $_.$col } | Where-Object { $_ -ne $null })
         if ($v.Count) { $m = $v | Measure-Object -Maximum -Average -Minimum; @{Max=$m.Maximum; Avg=[math]::Round($m.Average,1); Min=$m.Minimum} } else { @{Max='-';Avg='-';Min='-'} }
     }
-    $s = Stat 'SSD_C'; $g = Stat 'GPU_C'; $gl = Stat 'GPU_Load'; $c = Stat 'CPU_Load'; $r = Stat 'FreeRAM_MB'
+    $s = Stat 'SSD_C'; $g = Stat 'GPU_C'; $gl = Stat 'GPU_Load'; $c = Stat 'CPU_Load'; $ct = Stat 'CPU_C'; $r = Stat 'FreeRAM_MB'
+    $cpuHot = @($rows | Where-Object { (Num $_.CPU_C) -ge $CPU_WARN }).Count
     $ssdHot = @($rows | Where-Object { (Num $_.SSD_C) -ge $SSD_WARN }).Count
     $gpuHot = @($rows | Where-Object { (Num $_.GPU_C) -ge $GPU_WARN }).Count
     $ramLow = @($rows | Where-Object { $v = Num $_.FreeRAM_MB; $v -ne $null -and $v -lt $RAM_LOW }).Count
@@ -129,6 +139,7 @@ if ($Mode -eq 'Daily') {
 記錄筆數：$n（約 $n 分鐘開機時間）
 SSD 溫度：最高 $($s.Max)°C／平均 $($s.Avg)°C；≥$SSD_WARN°C 共 $ssdHot 分鐘
 GPU 溫度：最高 $($g.Max)°C／平均 $($g.Avg)°C；≥$GPU_WARN°C 共 $gpuHot 分鐘；平均負載 $($gl.Avg)%
+CPU 溫度：最高 $($ct.Max)°C／平均 $($ct.Avg)°C；≥$CPU_WARN°C 共 $cpuHot 分鐘
 CPU 負載：平均 $($c.Avg)%／最高 $($c.Max)%
 可用記憶體：最低 $($r.Min) MB／平均 $($r.Avg) MB；<$RAM_LOW MB 共 $ramLow 分鐘
 狀態：$(if ($issues.Count) { ($issues | ForEach-Object { $_.Title }) -join '；' } else { '正常 ✅' })

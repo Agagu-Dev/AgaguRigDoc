@@ -1,4 +1,4 @@
-HWMonitor — 筆電溫度監看（2026-11-17 建立）
+﻿HWMonitor — 筆電溫度監看（2026-11-17 建立）
 ==================================================
 
 【這是什麼】
@@ -8,8 +8,10 @@ Windows 排程「HWMonitor-Temps」以 SYSTEM 身分每分鐘執行一次 log-te
 
 【記錄檔】
 logs\temps-YYYY-MM.csv（每月一個檔）
-欄位：Time, SSD_C, SSD_MaxC, CPU_Load, GPU_C, GPU_Load, GPU_W, AC, Battery, FreeRAM_MB
+欄位：Time, SSD_C, SSD_MaxC, CPU_Load, GPU_C, GPU_Load, GPU_W, AC, Battery, FreeRAM_MB, CPU_C
   - 用電池時 GPU 欄位會空白（刻意不喚醒獨顯）
+  - CPU_C（2026-11-30 加入）：Windows 溫度區 \_TZ.THRM 的值，是主機板量的 CPU 附近溫度，
+    不是晶片核心溫度；實測會隨負載升降（75→85°C）。加入前的舊記錄此欄為空。
   - SSD_MaxC 是 SSD 自己記錄的歷史最高溫（建立時已是 84°C）
 
 【異常提醒】（2026-11-17 加入，alert-check.ps1，以你的帳號執行，不需管理員）
@@ -19,6 +21,7 @@ logs\temps-YYYY-MM.csv（每月一個檔）
   有異常才跳通知，正常就安靜記錄
 - 偵測項目與門檻（可在 alert-check.ps1 開頭修改）：
     SSD 持續 ≥80°C 警告、任一筆 ≥85°C 危險
+    CPU 持續 ≥95°C（溫度區數值，接近降頻）
     GPU 持續 ≥87°C（降頻溫度）
     可用記憶體持續 <500MB
     溫度記錄超過 20 分鐘沒更新（監看停了）
@@ -45,6 +48,10 @@ logs\temps-YYYY-MM.csv（每月一個檔）
 注意：.ps1 含中文，必須存成 UTF-8「含 BOM」，否則 Windows PowerShell 5.1 會讀錯而漏記欄位。
 
 【在其他電腦使用】
+分享版的產品名稱是「機醫 RigDoc」（2026-11-30 改名，避開 CPUID 的 HWMonitor 商標）：
+裝在 %USERPROFILE%\RigDoc，排程叫 RigDoc-Temps / AlertCheck / DailyReport，桌面捷徑「機醫 RigDoc」。
+這台筆電自用的根目錄版本仍沿用 HWMonitor-* 排程名稱，不受影響。
+
 儲存庫：https://github.com/Agagu-Dev/HWMonitor（公開）
 ⚠ 一定要用「分享版」資料夾。根目錄的腳本是寫死這台筆電路徑（C:\Users\Agagu）的版本。
 
@@ -56,20 +63,20 @@ logs\temps-YYYY-MM.csv（每月一個檔）
 2. 只用裡面「分享版」資料夾的版本（根目錄的腳本是寫死另一台電腦路徑的，不要用）
 3. 先讀「分享版/說明.txt」和 files 裡的腳本，看懂再安裝
 4. 安裝需要系統管理員權限，請叫我自己去點「分享版/安裝.bat」並按「是」，不要自己提權
-5. 我安裝完後，幫我確認三個排程 HWMonitor-Temps / AlertCheck / DailyReport 都存在、logs 資料夾有開始記錄
+5. 我安裝完後，幫我確認三個排程 RigDoc-Temps / AlertCheck / DailyReport 都存在、logs 資料夾有開始記錄
 6. 跟我說這台電腦的顯卡溫度、SSD 溫度能不能讀到
 ---------------------------------------------------------------
 
 ● 用一陣子後想看分析 — 貼這段：
 ---------------------------------------------------------------
-幫我分析 %USERPROFILE%\HWMonitor\logs 裡的溫度和效能記錄（temps-*.csv、alerts.log、daily-report.txt），
-告訴我溫度、記憶體有沒有異常，以及要怎麼改善。
+幫我分析 %USERPROFILE%\RigDoc\logs 裡的溫度和效能記錄（temps-*.csv、alerts.log、daily-report.txt），
+告訴我 CPU／顯卡／SSD 溫度、記憶體有沒有異常，以及要怎麼改善。
 ---------------------------------------------------------------
 
 ● 沒有 Claude 的電腦（不用登入 GitHub）：
   1. 打開上面的網址 → 綠色「Code」→「Download ZIP」
   2. 解壓縮 → 進「分享版」→ 點兩下「安裝.bat」→ 按「是」
-  3. 看到「安裝完成！」與測試通知即可；桌面會多一個「即時效能監控」
+  3. 看到「安裝完成！」與測試通知即可；桌面會多一個「機醫 RigDoc」
 
 ● 注意：非 NVIDIA 顯卡讀不到顯卡溫度，屬正常；其他功能照常。
 
