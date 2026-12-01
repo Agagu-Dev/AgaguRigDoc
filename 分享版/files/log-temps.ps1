@@ -38,6 +38,16 @@ $z = Get-CimInstance Win32_PerfFormattedData_Counters_ThermalZoneInformation |
      Measure-Object -Maximum
 if ($z.Count) { $cpuT = $z.Maximum }
 
+# 非 NVIDIA（例：Intel Arc 內顯）：Windows 不提供內顯獨立溫度，改記晶片溫度
+# （ACPI thermal zone 最高值，內顯與 CPU 在同一顆晶片上）＋內顯 3D 負載；內顯不會有喚醒獨顯的耗電問題，電池時也記
+if (-not (Test-Path 'C:\Windows\System32\nvidia-smi.exe')) {
+    $tz = (Get-CimInstance Win32_PerfFormattedData_Counters_ThermalZoneInformation | Measure-Object Temperature -Maximum).Maximum
+    if ($tz -gt 273) { $gT = [math]::Round($tz - 273.15) }
+    $u = (Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine |
+          Where-Object Name -like '*engtype_3D' | Measure-Object UtilizationPercentage -Sum).Sum
+    $gU = [math]::Min(100, [int]$u)
+}
+
 $hdr = 'Time,SSD_C,SSD_MaxC,CPU_Load,GPU_C,GPU_Load,GPU_W,AC,Battery,FreeRAM_MB,CPU_C'
 if (-not (Test-Path $file)) {
     $hdr | Out-File $file -Encoding utf8

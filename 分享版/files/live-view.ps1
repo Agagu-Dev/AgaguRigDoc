@@ -4,6 +4,7 @@ $ErrorActionPreference = 'SilentlyContinue'
 $Host.UI.RawUI.WindowTitle = '機醫 RigDoc 即時監控（關閉視窗即結束）'
 $smi    = 'C:\Windows\System32\nvidia-smi.exe'
 $hasNv  = Test-Path $smi
+$gpuName = (Get-CimInstance Win32_VideoController | Select-Object -First 1).Name
 $logDir = Join-Path $PSScriptRoot 'logs'
 
 function Bar([double]$pct, [int]$w = 30) {
@@ -60,7 +61,18 @@ while ($true) {
         Line '顯卡'     ([double]$gpu[2]) ("{0,3}%   {1}" -f $gpu[2], $gpu[0]) 80 95
         Line '顯卡溫度' ([double]$gpu[1]) ("{0} °C   顯示記憶體 {1}/{2} MB   {3} W" -f $gpu[1], $gpu[3], $gpu[4], $gpu[5]) 80 87
     } else {
-        Write-Host '顯卡      （非 NVIDIA 顯卡，無法讀取溫度；可在「工作管理員 → 效能」查看）' -ForegroundColor DarkGray
+        # 非 NVIDIA（例：Intel Arc 內顯）：負載取 3D 引擎；溫度取晶片溫度（內顯與 CPU 同一顆晶片，Windows 不提供內顯獨立溫度）
+        $gU = (Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine |
+               Where-Object Name -like '*engtype_3D' | Measure-Object UtilizationPercentage -Sum).Sum
+        $gU = [math]::Min(100, [int]$gU)
+        $tz = (Get-CimInstance Win32_PerfFormattedData_Counters_ThermalZoneInformation | Measure-Object Temperature -Maximum).Maximum
+        Line '顯卡' $gU ("{0,3}%   {1}" -f $gU, $gpuName) 80 95
+        if ($tz -gt 273) {
+            $tc = [math]::Round($tz - 273.15)
+            Line '晶片溫度' $tc ("{0} °C   （內顯與 CPU 共用同一顆晶片）" -f $tc) 80 87
+        } else {
+            Write-Host '晶片溫度  （這台讀不到）' -ForegroundColor DarkGray
+        }
     }
     if ("$ssd" -match '^\d+$') {
         Line 'SSD溫度' ([double]$ssd) ("{0} °C   （{1} 的記錄）" -f $ssd, $ssdAt.Substring(11)) 70 80
