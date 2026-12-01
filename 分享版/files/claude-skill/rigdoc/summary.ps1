@@ -105,13 +105,35 @@ if (Test-Path $daily) {
 if (-not $NoLive) {
     ''
     '-- 現在（即時快照）--'
-    $cpu = [math]::Round((Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'").PercentProcessorTime)
-    # 用 WMI 類別而不是 Get-Counter：計數器名稱在中文版 Windows 會被翻譯，英文路徑會失敗
-    $perf = (Get-CimInstance Win32_PerfFormattedData_Counters_ProcessorInformation -Filter "Name='_Total'").PercentProcessorPerformance
+    # CPU 負載與「CPU 效能 %」：讀兩次原始計數器、間隔 2 秒自己算差值。
+    # - 不用 Get-Counter：計數器名稱在中文版 Windows 可能被翻譯，英文路徑會失敗
+    # - 不用「格式化」WMI 類別：單次讀取的值不可靠（同一時間實測讀到 55%，實際是 23%）
+    # - 不用 Processor Frequency 或 Win32_Processor.CurrentClockSpeed：前者是 Windows「要求」的時脈、
+    #   後者是固定的基礎時脈，兩者都看不到硬體層的限速（實測被限速時仍顯示 2.1～2.4 GHz）
+    # CPU 效能 % = 實際速度 ÷ 基礎時脈（工作管理員「速度」用的同一個值），加速時會超過 100%
+    function Get-CpuRaw {
+        @{ T = Get-CimInstance Win32_PerfRawData_PerfOS_Processor -Filter "Name='_Total'"
+           P = Get-CimInstance Win32_PerfRawData_Counters_ProcessorInformation -Filter "Name='_Total'" }
+    }
+    $a = Get-CpuRaw; Start-Sleep -Seconds 2; $b = Get-CpuRaw
+    $cpu = $null; $perf = $null
+    $dt = $b.T.Timestamp_Sys100NS - $a.T.Timestamp_Sys100NS
+    if ($dt -gt 0) { $cpu = [math]::Round(100 * (1 - ($b.T.PercentProcessorTime - $a.T.PercentProcessorTime) / $dt)) }
+    $dBase = $b.P.PercentProcessorPerformance_Base - $a.P.PercentProcessorPerformance_Base
+    if ($dBase -gt 0) { $perf = [math]::Round(($b.P.PercentProcessorPerformance - $a.P.PercentProcessorPerformance) / $dBase) }
+    $baseMHz = (Get-CimInstance Win32_Processor | Select-Object -First 1).MaxClockSpeed
+    $perfTxt = if ($null -eq $perf) { '讀不到' } else {
+        $ghz = if ($baseMHz) { '（約 {0:N1} GHz）' -f ($baseMHz * $perf / 100000) } else { '' }
+        $note = if ($perf -ge 80) { '正常' }
+                elseif ($cpu -ge 25) { '⚠ CPU 在忙卻跑不快，硬體正在限速（常見原因：過熱、顯卡滿載搶散熱與功耗、蓋上螢幕）' }
+                else { 'CPU 很閒，閒置降頻屬正常；要判斷有沒有被限速，請在 CPU 有負載時再看一次' }
+        "$perf%$ghz → $note"
+    }
     $tz = (Get-CimInstance Win32_PerfFormattedData_Counters_ThermalZoneInformation | ForEach-Object { [int]$_.Temperature - 273 } |
            Where-Object { $_ -gt 0 -and $_ -lt 125 } | Measure-Object -Maximum).Maximum
     $os = Get-CimInstance Win32_OperatingSystem
-    "CPU 負載 $cpu%；CPU 效能 $([math]::Round($perf))%（工作管理員的「速度」比例，遠低於 100 代表被降頻／省電鎖住）；溫度區 $(if ($tz) { "$tz°C" } else { '讀不到' })"
+    "CPU 負載 $cpu%；溫度區 $(if ($tz) { "$tz°C" } else { '讀不到' })"
+    "CPU 效能 $perfTxt"
     "記憶體：可用 {0:N0} MB / 共 {1:N1} GB" -f ($os.FreePhysicalMemory / 1KB), ($os.TotalVisibleMemorySize / 1MB)
     $smi = 'C:\Windows\System32\nvidia-smi.exe'
     if (Test-Path $smi) {
