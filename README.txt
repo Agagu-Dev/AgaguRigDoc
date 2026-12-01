@@ -31,6 +31,10 @@ logs\temps-YYYY-MM.csv（每月一個檔）
 
 【保持常開設定】（2026-11-27，為了讓 Discord／遠端一直在線）
 - 插電時螢幕永不關閉（powercfg /change monitor-timeout-ac 0）；睡眠、休眠逾時都是「永不」
+- ⚠ 不要把螢幕蓋上，也不要讓螢幕逾時熄掉（2026-12-01 實測）：
+  兩者都會進入新式待命，CPU 效能被鎖在約 23%（正常 165～173%），顯卡也被壓在約 24W，
+  整台變慢、遠端很卡；而且從遠端／滑鼠叫醒後 CPU 不一定恢復，實際打開螢幕才恢復。
+  要長時間掛著：螢幕打開、永不關閉，亮度調到最低。
 - 已停用排程 Arknights-Night-Sleep（明日方舟專案每晚 00:20 讓電腦睡眠的那個）
   恢復：Enable-ScheduledTask -TaskName Arknights-Night-Sleep
 - keep-on-admin.ps1（系統管理員執行）：更新不自動重開、關閉休眠；檔案內有還原指令
