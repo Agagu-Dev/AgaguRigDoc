@@ -51,6 +51,14 @@ logs\temps-YYYY-MM.csv（每月一個檔）
 注意：排程以 SYSTEM 建立，一般權限的 PowerShell 用 Get-ScheduledTask 會看不到，屬正常。
 注意：.ps1 含中文，必須存成 UTF-8「含 BOM」，否則 Windows PowerShell 5.1 會讀錯而漏記欄位。
 
+【Claude Code skill：rigdoc】（2026-12-01 加入）
+原始檔在「分享版/files/claude-skill/rigdoc」（SKILL.md + summary.ps1），裝在 %USERPROFILE%\.claude\skills\rigdoc。
+任何對話問到效能、變慢、溫度、過熱、記憶體不足、要不要加 RAM 等，Claude 會先跑 summary.ps1 讀記錄再回答。
+summary.ps1 會自動找 RigDoc\logs 或 HWMonitor\logs，所以這台自用版也能用。
+分享版安裝.bat 偵測到 %USERPROFILE%\.claude 會自動裝 skill，解除安裝會一起移除。
+改了 skill 原始檔後，這台要手動同步：
+  Copy-Item C:\Users\Agagu\HWMonitor\分享版\files\claude-skill\rigdoc\* $env:USERPROFILE\.claude\skills\rigdoc -Force
+
 【在其他電腦使用】
 分享版的產品名稱是「機醫 RigDoc」（2026-11-30 改名，避開 CPUID 的 HWMonitor 商標）：
 裝在 %USERPROFILE%\RigDoc，排程叫 RigDoc-Temps / AlertCheck / DailyReport，桌面捷徑「機醫 RigDoc」。

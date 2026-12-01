@@ -50,6 +50,17 @@ if (-not $Elevated) {
     $lnk.IconLocation     = 'C:\Windows\System32\taskmgr.exe,0'
     $lnk.Save()
 
+    # 有裝 Claude Code（有 %USERPROFILE%\.claude）就順便裝 skill，讓 Claude 被問到效能／溫度時會來查機醫記錄
+    $claudeDir = Join-Path $env:USERPROFILE '.claude'
+    $skillSrc  = Join-Path $dest 'claude-skill\rigdoc'
+    $hasSkill  = $false
+    if ((Test-Path $claudeDir) -and (Test-Path $skillSrc)) {
+        $skillDst = Join-Path $claudeDir 'skills\rigdoc'
+        New-Item -ItemType Directory -Force $skillDst | Out-Null
+        Copy-Item (Join-Path $skillSrc '*') $skillDst -Force
+        $hasSkill = $true
+    }
+
     & powershell -NoProfile -ExecutionPolicy Bypass -File "$dest\alert-check.ps1" -Test
     Write-Host ''
     Write-Host '安裝完成！' -ForegroundColor Green
@@ -57,6 +68,7 @@ if (-not $Elevated) {
     Write-Host '・背景每分鐘記錄一次；CPU／顯卡／SSD 過熱或記憶體不足會跳通知'
     Write-Host "・記錄檔在 $dest\logs"
     Write-Host '・右下角應該剛跳出一則「機醫 RigDoc 測試通知」'
+    if ($hasSkill) { Write-Host '・已安裝 Claude Code skill「rigdoc」：問 Claude 電腦效能／溫度時，它會自動查機醫記錄' }
     if ($hadOld) { Write-Host "・舊版已停用，確認沒問題後可以把舊資料夾 $old 刪掉" -ForegroundColor Yellow }
     Read-Host '按 Enter 關閉'
     return
