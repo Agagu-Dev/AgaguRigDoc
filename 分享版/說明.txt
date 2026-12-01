@@ -34,3 +34,10 @@
 
 【想請人分析】
 把 RigDoc\logs 資料夾裡的 temps-年-月.csv 和 daily-report.txt 傳給懂的人（或 AI）看。
+
+【搭配 Claude Code 使用】
+如果電腦有裝 Claude Code，安裝時會自動加入 skill「rigdoc」（放在 使用者資料夾\.claude\skills\rigdoc）。
+之後在任何對話問「電腦怎麼變慢」「CPU 是不是太燙」「要不要加記憶體」，Claude 都會先查機醫的記錄再回答。
+・先裝機醫、後裝 Claude Code：再點一次「安裝.bat」就會補上
+・只想看摘要、不用 Claude：在 PowerShell 執行
+    powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\RigDoc\claude-skill\rigdoc\summary.ps1"

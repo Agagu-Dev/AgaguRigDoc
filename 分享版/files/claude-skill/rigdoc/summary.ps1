@@ -1,0 +1,123 @@
+﻿# 機醫 RigDoc 記錄摘要：給 Claude（或人）讀的精簡報告。唯讀，不改任何東西，不需要系統管理員。
+#   -Hours  ：要看最近幾小時（預設 24）
+#   -LogDir ：記錄資料夾；不給就自動找 %USERPROFILE%\RigDoc\logs、%USERPROFILE%\HWMonitor\logs
+#   -NoLive ：不附「現在」的即時快照
+param([double]$Hours = 24, [string]$LogDir, [switch]$NoLive)
+$ErrorActionPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+
+if (-not $LogDir) {
+    $LogDir = "$env:USERPROFILE\RigDoc\logs", "$env:USERPROFILE\HWMonitor\logs" |
+              Where-Object { Test-Path (Join-Path $_ 'temps-*.csv') } | Select-Object -First 1
+}
+if (-not $LogDir -or -not (Test-Path (Join-Path $LogDir 'temps-*.csv'))) {
+    '找不到機醫記錄：這台電腦可能沒有安裝機醫 RigDoc（或記錄放在別的位置，可用 -LogDir 指定）。'
+    return
+}
+
+function Num($v) { if ("$v" -match '^\s*-?[\d.]+\s*$') { [double]$v } else { $null } }
+function Vals($col) { @($rows | ForEach-Object { Num $_.$col } | Where-Object { $_ -ne $null }) }
+
+$now   = Get-Date
+$since = $now.AddHours(-$Hours)
+$files = Get-ChildItem $LogDir -Filter 'temps-*.csv' | Sort-Object Name
+$rows  = @($files | Where-Object { $_.Name -ge ('temps-{0:yyyy-MM}.csv' -f $since) } |
+           ForEach-Object { Import-Csv $_.FullName } |
+           Where-Object { $_.Time -and [datetime]$_.Time -ge $since })
+$last  = $files | Select-Object -Last 1 | ForEach-Object { Import-Csv $_.FullName | Select-Object -Last 1 }
+
+"== 機醫 RigDoc 摘要：最近 $Hours 小時（{0:yyyy-MM-dd HH:mm} 產生）==" -f $now
+"記錄資料夾：$LogDir（最早記錄 {0}）" -f ($files[0].BaseName -replace 'temps-', '')
+if ($last) {
+    $age = [int]($now - [datetime]$last.Time).TotalMinutes
+    $st  = if ($age -le 5) { '背景記錄正常' } elseif ($age -le 20) { '稍有延遲' } else { '⚠ 超過 20 分鐘沒新記錄（剛開機／睡眠醒來屬正常，否則排程可能停了）' }
+    "最後一筆：$($last.Time)（$age 分鐘前）→ $st"
+}
+$tasks = Get-ScheduledTask -TaskName 'RigDoc-*', 'HWMonitor-*' -ErrorAction SilentlyContinue
+if ($tasks) { '看得到的排程：' + (($tasks | ForEach-Object { "$($_.TaskName)[$($_.State)]" }) -join ', ') + '（SYSTEM 身分的 *-Temps 排程，一般權限可能看不到，屬正常）' }
+
+$n  = $rows.Count
+$ac = @($rows | Where-Object { $_.AC -eq '1' }).Count
+"記錄筆數：$n（每分鐘一筆，約等於這段時間的開機分鐘數）；插電 $ac 筆、用電池 $($n - $ac) 筆"
+if (-not $n) { '這段時間沒有任何記錄（電腦可能關機或睡眠）。可加大 -Hours 再看。' }
+
+if ($n) {
+    ''
+    '-- 各項統計（門檻同通知設定）--'
+    $spec = @(
+        @{ C='CPU_C';      L='CPU 溫度';   U='°C'; W=95;  Low=$false },
+        @{ C='GPU_C';      L='顯卡溫度';   U='°C'; W=87;  Low=$false },
+        @{ C='SSD_C';      L='SSD 溫度';   U='°C'; W=80;  Low=$false },
+        @{ C='CPU_Load';   L='CPU 負載';   U='%';  W=90;  Low=$false },
+        @{ C='GPU_Load';   L='顯卡負載';   U='%';  W=95;  Low=$false },
+        @{ C='GPU_W';      L='顯卡功耗';   U='W';  W=$null; Low=$false },
+        @{ C='FreeRAM_MB'; L='可用記憶體'; U='MB'; W=500; Low=$true }
+    )
+    foreach ($s in $spec) {
+        $v = Vals $s.C
+        if (-not $v.Count) { "{0,-6}  無資料" -f $s.L; continue }
+        $m = $v | Measure-Object -Maximum -Minimum -Average
+        $line = "{0,-6}  最高 {1}{4}  平均 {2:N0}{4}  最低 {3}{4}" -f $s.L, [math]::Round($m.Maximum, 1), $m.Average, [math]::Round($m.Minimum, 1), $s.U
+        if ($null -ne $s.W) {
+            $cnt = if ($s.Low) { @($v | Where-Object { $_ -lt $s.W }).Count } else { @($v | Where-Object { $_ -ge $s.W }).Count }
+            $line += "  ；{0}{1}{2} 共 {3} 分鐘" -f $(if ($s.Low) { '<' } else { '≥' }), $s.W, $s.U, $cnt
+        }
+        $line
+    }
+    $ssdMax = Num $last.SSD_MaxC
+    if ($ssdMax) { "SSD 歷史最高溫（SSD 自己記的）：$ssdMax°C" }
+
+    ''
+    '-- 最熱／最吃緊的時刻 --'
+    foreach ($c in 'CPU_C', 'GPU_C', 'SSD_C') {
+        $top = $rows | Where-Object { (Num $_.$c) -ne $null } | Sort-Object { Num $_.$c } -Descending | Select-Object -First 3
+        if ($top) { "{0,-6} " -f $c + (($top | ForEach-Object { "$($_.Time.Substring(5,11)) $($_.$c)°C(CPU負載$($_.CPU_Load)% 顯卡$($_.GPU_Load)%)" }) -join '  ') }
+    }
+    $low = $rows | Where-Object { (Num $_.FreeRAM_MB) -ne $null } | Sort-Object { Num $_.FreeRAM_MB } | Select-Object -First 3
+    if ($low) { 'RAM 最少 ' + (($low | ForEach-Object { "$($_.Time.Substring(5,11)) 剩$($_.FreeRAM_MB)MB" }) -join '  ') }
+
+    if ($Hours -le 72) {
+        ''
+        '-- 每小時平均（時段｜筆數｜CPU溫｜顯卡溫｜SSD溫｜CPU負載｜顯卡負載｜可用RAM最低）--'
+        $rows | Group-Object { $_.Time.Substring(0, 13) } | ForEach-Object {
+            $g = $_.Group
+            $avg = { param($c) $x = @($g | ForEach-Object { Num $_.$c } | Where-Object { $_ -ne $null }); if ($x.Count) { [math]::Round(($x | Measure-Object -Average).Average) } else { '-' } }
+            $ram = @($g | ForEach-Object { Num $_.FreeRAM_MB } | Where-Object { $_ -ne $null })
+            '{0}時｜{1,2}｜{2}｜{3}｜{4}｜{5}%｜{6}%｜{7}MB' -f $_.Name.Substring(5), $g.Count, (& $avg 'CPU_C'), (& $avg 'GPU_C'), (& $avg 'SSD_C'),
+                (& $avg 'CPU_Load'), (& $avg 'GPU_Load'), $(if ($ram.Count) { ($ram | Measure-Object -Minimum).Minimum } else { '-' })
+        }
+    }
+}
+
+$alerts = Join-Path $LogDir 'alerts.log'
+if (Test-Path $alerts) {
+    ''
+    '-- 最近的通知（alerts.log 最後 8 則）--'
+    Get-Content $alerts -Tail 8 -Encoding UTF8
+}
+$daily = Join-Path $LogDir 'daily-report.txt'
+if (Test-Path $daily) {
+    $d = Get-Content $daily -Encoding UTF8
+    $i = ($d | Select-String '^===== ' | Select-Object -Last 1).LineNumber
+    if ($i) { ''; '-- 最近一份每日報告 --'; $d[($i - 1)..($d.Count - 1)] | Where-Object { $_.Trim() } }
+}
+
+if (-not $NoLive) {
+    ''
+    '-- 現在（即時快照）--'
+    $cpu = [math]::Round((Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'").PercentProcessorTime)
+    # 用 WMI 類別而不是 Get-Counter：計數器名稱在中文版 Windows 會被翻譯，英文路徑會失敗
+    $perf = (Get-CimInstance Win32_PerfFormattedData_Counters_ProcessorInformation -Filter "Name='_Total'").PercentProcessorPerformance
+    $tz = (Get-CimInstance Win32_PerfFormattedData_Counters_ThermalZoneInformation | ForEach-Object { [int]$_.Temperature - 273 } |
+           Where-Object { $_ -gt 0 -and $_ -lt 125 } | Measure-Object -Maximum).Maximum
+    $os = Get-CimInstance Win32_OperatingSystem
+    "CPU 負載 $cpu%；CPU 效能 $([math]::Round($perf))%（工作管理員的「速度」比例，遠低於 100 代表被降頻／省電鎖住）；溫度區 $(if ($tz) { "$tz°C" } else { '讀不到' })"
+    "記憶體：可用 {0:N0} MB / 共 {1:N1} GB" -f ($os.FreePhysicalMemory / 1KB), ($os.TotalVisibleMemorySize / 1MB)
+    $smi = 'C:\Windows\System32\nvidia-smi.exe'
+    if (Test-Path $smi) {
+        $g = @(& $smi --query-gpu=name,temperature.gpu,utilization.gpu,power.draw,memory.used,memory.total --format=csv,noheader,nounits)[0]
+        if ($g) { $p = $g.Split(',') | ForEach-Object { $_.Trim() }; "顯卡：$($p[0])  $($p[1])°C  負載 $($p[2])%  $($p[3])W  顯示記憶體 $($p[4])/$($p[5]) MB" }
+    }
+    '最吃記憶體的程式：' + ((Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 5 |
+        ForEach-Object { '{0} {1:N0}MB' -f $_.Name, ($_.WorkingSet64 / 1MB) }) -join '、')
+}
