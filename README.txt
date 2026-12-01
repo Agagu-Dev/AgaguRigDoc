@@ -56,14 +56,14 @@ logs\temps-YYYY-MM.csv（每月一個檔）
 裝在 %USERPROFILE%\RigDoc，排程叫 RigDoc-Temps / AlertCheck / DailyReport，桌面捷徑「機醫 RigDoc」。
 這台筆電自用的根目錄版本仍沿用 HWMonitor-* 排程名稱，不受影響。
 
-儲存庫：https://github.com/Agagu-Dev/HWMonitor（公開）
+儲存庫：https://github.com/Agagu-Dev/AgaguRigDoc（公開）
 ⚠ 一定要用「分享版」資料夾。根目錄的腳本是寫死這台筆電路徑（C:\Users\Agagu）的版本。
 
 ● 有 Claude Code 的電腦 — 安裝時貼這段：
 ---------------------------------------------------------------
-幫我安裝這個效能監控工具：https://github.com/Agagu-Dev/HWMonitor
+幫我安裝這個效能監控工具：https://github.com/Agagu-Dev/AgaguRigDoc
 
-1. 用 git clone 下載到使用者資料夾底下的 HWMonitor-src
+1. 用 git clone 下載到使用者資料夾底下的 AgaguRigDoc-src
 2. 只用裡面「分享版」資料夾的版本（根目錄的腳本是寫死另一台電腦路徑的，不要用）
 3. 先讀「分享版/說明.txt」和 files 裡的腳本，看懂再安裝
 4. 安裝需要系統管理員權限，請叫我自己去點「分享版/安裝.bat」並按「是」，不要自己提權
