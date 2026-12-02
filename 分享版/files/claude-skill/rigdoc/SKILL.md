@@ -27,7 +27,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<這個 skill 的資料夾>
 | 欄位 | 意思 |
 |---|---|
 | Time | 時間。兩筆之間斷很久 = 關機或睡眠 |
-| SSD_C / SSD_MaxC | SSD 目前溫度／SSD 自己記的歷史最高溫 |
+| SSD_C / SSD_MaxC | SSD 目前溫度／SSD 回報的 TemperatureMax（多半是內建警告溫度，不是歷史最高溫） |
 | CPU_Load | CPU 負載 % |
 | CPU_C | CPU 溫度（Windows 溫度區，主機板量的 CPU 附近溫度，**不是核心溫度**，可能跟 HWiNFO 差幾度） |
 | GPU_C / GPU_Load / GPU_W | 顯卡溫度、負載 %、功耗 W（NVIDIA）。非 NVIDIA 電腦：GPU_C 是晶片溫度、GPU_W 空白 |
@@ -38,8 +38,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<這個 skill 的資料夾>
 
 ## 3. 判讀重點
 
-通知門檻（可在安裝資料夾的 `alert-check.ps1` 開頭修改）：
-CPU 持續 ≥95°C、顯卡持續 ≥87°C、SSD 持續 ≥80°C（任一筆 ≥85°C 算危險）、可用記憶體持續 <500 MB。
+通知門檻**依機型自動決定**，這台實際用的數字和依據看摘要「門檻依機型」那行（來源 `logs\thresholds.json`、機型資料 `logs\machine-profile.json`）：
+- CPU：主機板設定的降頻點（ACPI Passive），但不超過強制關機點減 10；沒有降頻點就用關機點減 10；都沒有用 95°C
+- 顯卡：NVIDIA 用驅動回報的目標溫度；沒有就用降速溫度減 5；都沒有用 87°C。**內顯（Intel Arc／AMD）不另外判斷**：GPU_C 跟 CPU_C 是同一個溫度區，看 CPU 門檻
+- SSD 持續 ≥80°C（任一筆 ≥85°C 算危險）、可用記憶體持續 <500 MB：各機型通用
+- 想固定用自己的數字：安裝資料夾 `alert-check.ps1` 開頭的 `$OVERRIDE`
+
+**SSD_MaxC 不是歷史最高溫**：Windows 的 TemperatureMax 在 NVMe 上多半是 SSD 內建的警告溫度，從第一筆起就固定不變。不要說 SSD「曾經到過」這個溫度。
 
 容易誤判的地方：
 - **空白欄位不是故障**：用電池時（AC=0）刻意不讀 NVIDIA 顯卡，避免喚醒獨顯耗電；SSD_C 空白通常是讀取權限問題；CPU_C 空白代表這台電腦沒提供溫度區；2026-11-30 之前的舊記錄沒有 CPU_C

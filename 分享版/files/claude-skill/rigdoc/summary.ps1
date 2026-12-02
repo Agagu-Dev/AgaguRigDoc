@@ -43,15 +43,24 @@ if (-not $n) { '這段時間沒有任何記錄（電腦可能關機或睡眠）�
 
 if ($n) {
     ''
+    # 門檻跟通知一致：讀 alert-check.ps1 依機型算好的 thresholds.json；沒有（舊版）就用預設值
+    $thr = Join-Path $LogDir 'thresholds.json'
+    $t = if (Test-Path $thr) { Get-Content $thr -Raw -Encoding UTF8 | ConvertFrom-Json }
+    $cW = if ($t.CPU_WARN) { $t.CPU_WARN } else { 95 }
+    $gW = if ($t -and -not $t.GPU_CHECK) { $null } elseif ($t.GPU_WARN) { $t.GPU_WARN } else { 87 }
+    $sW = if ($t.SSD_WARN) { $t.SSD_WARN } else { 80 }
+    $rW = if ($t.RAM_LOW) { $t.RAM_LOW } else { 500 }
     '-- 各項統計（門檻同通知設定）--'
+    if ($t) { "門檻依機型（$($t.Model)）：CPU $($t.CpuBasis)；顯卡 $($t.GpuBasis)" }
+    else { '門檻：預設值（這台的機醫是舊版，還沒依機型調整）' }
     $spec = @(
-        @{ C='CPU_C';      L='CPU 溫度';   U='°C'; W=95;  Low=$false },
-        @{ C='GPU_C';      L='顯卡溫度';   U='°C'; W=87;  Low=$false },
-        @{ C='SSD_C';      L='SSD 溫度';   U='°C'; W=80;  Low=$false },
+        @{ C='CPU_C';      L='CPU 溫度';   U='°C'; W=$cW; Low=$false },
+        @{ C='GPU_C';      L='顯卡溫度';   U='°C'; W=$gW; Low=$false },
+        @{ C='SSD_C';      L='SSD 溫度';   U='°C'; W=$sW; Low=$false },
         @{ C='CPU_Load';   L='CPU 負載';   U='%';  W=90;  Low=$false },
         @{ C='GPU_Load';   L='顯卡負載';   U='%';  W=95;  Low=$false },
         @{ C='GPU_W';      L='顯卡功耗';   U='W';  W=$null; Low=$false },
-        @{ C='FreeRAM_MB'; L='可用記憶體'; U='MB'; W=500; Low=$true }
+        @{ C='FreeRAM_MB'; L='可用記憶體'; U='MB'; W=$rW; Low=$true }
     )
     foreach ($s in $spec) {
         $v = Vals $s.C
@@ -65,7 +74,9 @@ if ($n) {
         $line
     }
     $ssdMax = Num $last.SSD_MaxC
-    if ($ssdMax) { "SSD 歷史最高溫（SSD 自己記的）：$ssdMax°C" }
+    # Windows 的 TemperatureMax 在 NVMe 上多半是 SSD 內建的警告溫度（固定值），不是歷史最高溫；
+    # 數字從第一筆起從沒變過就更可以確定，不要拿它說 SSD「曾經到過」幾度
+    if ($ssdMax) { "SSD 回報的 TemperatureMax：$ssdMax°C（多半是 SSD 內建的警告溫度，不是曾經到過的溫度）" }
 
     ''
     '-- 最熱／最吃緊的時刻 --'
