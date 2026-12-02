@@ -39,6 +39,9 @@ Almost none: a small script runs for 2-5 seconds once a minute; about 3 MB of re
   not the core sensor, so it may differ from HWiNFO by a few degrees; some PCs do not provide it.
   When in doubt, trust the throttling notice: whether the PC slows down matters more than the exact number.
 - NVIDIA GPUs report their own temperature; integrated GPUs show the chip temperature.
+- An NVIDIA GPU is only read when the PC is on AC power and the GPU is already awake: reading a
+  sleeping GPU wakes it up and wastes power. On battery or while it sleeps, the GPU columns are left
+  blank and the live window shows "sleeping". This is intentional, not a fault.
 - With several drives, the SSD temperature is the hottest drive at that moment.
 
 [Optional: precise temperature module]

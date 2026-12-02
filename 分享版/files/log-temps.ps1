@@ -34,11 +34,20 @@ if ($bs) {
     $batt = if ($bf.FullChargedCapacity) { [math]::Round($bs.RemainingCapacity * 100 / $bf.FullChargedCapacity) } else { '' }
 } else { $ac = 1; $batt = '' }   # 桌機沒有電池，視為插電
 
-# GPU：只在插電時查詢，避免用電池時把休眠中的獨顯喚醒而耗電
+# NVIDIA 獨顯：只在「插電而且獨顯本來就醒著」時查。nvidia-smi 會把休眠中的獨顯叫醒，每分鐘叫一次它就睡不了、多耗電。
+# GPU_State 記下這一筆的狀況：on＝有查、sleep＝獨顯休眠沒查、battery＝用電池沒查、igpu＝沒有 NVIDIA（內顯）
 $gT = ''; $gU = ''; $gW = ''
-if ($ac -eq 1) {
-    $smi = 'C:\Windows\System32\nvidia-smi.exe'
-    if (Test-Path $smi) {
+$smi = 'C:\Windows\System32\nvidia-smi.exe'
+$hasNv = Test-Path $smi
+$gpuState = 'igpu'
+if ($hasNv) {
+    . (Join-Path $PSScriptRoot 'gpu-state.ps1')
+    $nvPower = Get-NvidiaPower (Get-NvidiaIds)
+    if ($ac -ne 1) { $gpuState = 'battery' }
+    elseif ($nvPower -eq 'sleep') { $gpuState = 'sleep' }
+    else {
+        # 醒著才查；讀不到電源狀態（少見，多半是桌機）就照舊查
+        $gpuState = 'on'
         $g = & $smi --query-gpu=temperature.gpu,utilization.gpu,power.draw --format=csv,noheader,nounits
         if ($g) { $p = $g.Split(',') | ForEach-Object { $_.Trim() }; $gT, $gU, $gW = $p[0], $p[1], $p[2] }
     }
@@ -57,7 +66,7 @@ if ($l.Count) { $tzLimit = $l.Minimum }
 
 # 非 NVIDIA（例：Intel Arc 內顯）：Windows 不提供內顯獨立溫度，GPU_C 沿用上面的溫度區（內顯與 CPU 同一顆晶片）
 # ＋內顯 3D 負載；內顯不會有喚醒獨顯的耗電問題，電池時也記
-if (-not (Test-Path 'C:\Windows\System32\nvidia-smi.exe')) {
+if (-not $hasNv) {
     $gT = $cpuT
     $u = (Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine |
           Where-Object Name -like '*engtype_3D' | Measure-Object UtilizationPercentage -Sum).Sum
@@ -68,9 +77,9 @@ if (-not (Test-Path 'C:\Windows\System32\nvidia-smi.exe')) {
 # ACPI 降頻點／關機點要 SYSTEM 身分才讀得到，所以在這裡讀、寫成檔案給一般權限的通知排程用。
 $prof = Join-Path $dir 'machine-profile.json'
 $old  = if (Test-Path $prof) { Get-Content $prof -Raw -Encoding UTF8 | ConvertFrom-Json }
-# 用電池時不叫醒獨顯，查不到 NVIDIA 降頻溫度；插上電後馬上補查，不等 24 小時
+# 不叫醒獨顯，所以用電池或獨顯休眠時查不到 NVIDIA 降頻溫度；等它醒著時馬上補查，不等 24 小時
 if (-not $old -or ((Get-Date) - (Get-Item $prof).LastWriteTime).TotalHours -ge 24 -or
-    ($old.Nvidia -and -not $old.NvQueried -and $ac -eq 1)) {
+    ($old.Nvidia -and -not $old.NvQueried -and $gpuState -eq 'on')) {
     function TripC($v, $lo, $hi) { if ($v) { $c = [math]::Round($v / 10 - 273.15); if ($c -ge $lo -and $c -le $hi) { $c } } }
     $zones = @(Get-CimInstance -Namespace root/wmi MSAcpi_ThermalZoneTemperature)
     # 多個溫度區時取最低的有效值（最保守）；範圍外的值多半是韌體沒填或填錯，不採用
@@ -78,7 +87,7 @@ if (-not $old -or ((Get-Date) - (Get-Item $prof).LastWriteTime).TotalHours -ge 2
     $critical = ($zones | ForEach-Object { TripC $_.CriticalTripPoint 80 130 } | Measure-Object -Minimum).Minimum
     $nvTarget = $null; $nvSlow = $null; $nvQueried = $false
     $smiPath = 'C:\Windows\System32\nvidia-smi.exe'
-    if ((Test-Path $smiPath) -and $ac -eq 1) {
+    if ((Test-Path $smiPath) -and $gpuState -eq 'on') {
         $nvQueried = $true
         foreach ($l in (& $smiPath -q -d TEMPERATURE)) {
             if (-not $nvTarget -and $l -match 'GPU Target Temperature\s*:\s*(\d+)') { $nvTarget = [int]$Matches[1] }
@@ -113,7 +122,7 @@ if (Test-Path (Join-Path $PSScriptRoot 'lhm\LibreHardwareMonitorLib.dll')) {
 }
 
 # 新欄位一律加在最後面，舊資料少的欄位讀起來就是空白
-$hdr = 'Time,SSD_C,SSD_MaxC,CPU_Load,GPU_C,GPU_Load,GPU_W,AC,Battery,FreeRAM_MB,CPU_C,CPU_Perf,TZ_Limit,CPU_Core,CPU_TjDist'
+$hdr = 'Time,SSD_C,SSD_MaxC,CPU_Load,GPU_C,GPU_Load,GPU_W,AC,Battery,FreeRAM_MB,CPU_C,CPU_Perf,TZ_Limit,CPU_Core,CPU_TjDist,GPU_State'
 if (-not (Test-Path $file)) {
     $hdr | Out-File $file -Encoding utf8
 } elseif ((Get-Content $file -TotalCount 1 -Encoding UTF8) -ne $hdr) {
@@ -121,6 +130,6 @@ if (-not (Test-Path $file)) {
     $all = @(Get-Content $file -Encoding UTF8); $all[0] = $hdr
     $all | Out-File $file -Encoding utf8
 }
-('{0:yyyy-MM-dd HH:mm:ss},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10},{11},{12},{13},{14}' -f (Get-Date),
-    $ssd.Temperature, $ssd.TemperatureMax, $cpu, $gT, $gU, $gW, $ac, $batt, $freeMB, $cpuT, $cpuPerf, $tzLimit, $core, $tjDist) |
+('{0:yyyy-MM-dd HH:mm:ss},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10},{11},{12},{13},{14},{15}' -f (Get-Date),
+    $ssd.Temperature, $ssd.TemperatureMax, $cpu, $gT, $gU, $gW, $ac, $batt, $freeMB, $cpuT, $cpuPerf, $tzLimit, $core, $tjDist, $gpuState) |
     Out-File $file -Append -Encoding utf8
