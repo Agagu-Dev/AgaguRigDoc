@@ -14,7 +14,7 @@ $state   = Join-Path $logDir 'alert-state.json'
 # ===== 門檻 =====
 # 先用下面的預設值，再依 logs\machine-profile.json（log-temps.ps1 每天讀一次機型資料寫的）自動調整：
 #   CPU  ：主機板設定的降頻點（ACPI Passive），但不超過強制關機點（ACPI Critical）減 10；
-#          沒有降頻點就用關機點減 10；都沒有用 95
+#          沒有降頻點就用關機點減 10；都沒有用 95；最後限制在 85～100
 #   顯卡 ：NVIDIA 用驅動回報的目標溫度（GPU Target）；沒有就用降速溫度（Slowdown）減 5；都沒有用 87
 #          內顯（Intel／AMD）跟 CPU 同一顆晶片，GPU_C 就是溫度區，不另外判斷，交給 CPU 門檻
 #   SSD、記憶體：各機型差不多，用固定值
@@ -43,6 +43,11 @@ if ($prof) {
     } elseif ($prof.AcpiCriticalC) {
         $CPU_WARN = [int]$prof.AcpiCriticalC - 10; $basis.CPU = "強制關機點 $($prof.AcpiCriticalC)°C 減 10"
     } else { $basis.CPU = '預設值 95°C（主機板沒提供降頻點）' }
+    # 合理範圍 85～100：
+    # - 太低：降頻點可能屬於「機殼表面」溫度區（例 60～70°C），但 CPU_C 取的是所有溫度區最高值，會一直誤報
+    # - 太高：Intel／AMD 晶片最高約 100～105°C，溫度區又比晶片低，超過 100 等於永遠不會通知
+    if ($CPU_WARN -lt 85) { $basis.CPU += "；低於 85°C 不合理，改用 85°C"; $CPU_WARN = 85 }
+    if ($CPU_WARN -gt 100) { $basis.CPU += "；高於 100°C 等於不會通知，改用 100°C"; $CPU_WARN = 100 }
     if (-not $prof.Nvidia) {
         $GPU_CHECK = $false; $basis.GPU = "不另外判斷：內顯（$($prof.Gpu)）跟 CPU 同一顆晶片，看 CPU 門檻"
     } elseif ($prof.NvTargetC) {
@@ -56,10 +61,12 @@ foreach ($k in $OVERRIDE.Keys) {
     if ($k -eq 'CPU_WARN') { $basis.CPU = "自訂 $($OVERRIDE[$k])°C" }
     if ($k -eq 'GPU_WARN') { $basis.GPU = "自訂 $($OVERRIDE[$k])°C"; $GPU_CHECK = $true }
 }
-# 寫出目前生效的門檻，給 summary.ps1、live-view.ps1 讀
+# 寫出目前生效的門檻，給 summary.ps1、live-view.ps1 讀。先寫暫存檔再換名，避免別人讀到寫一半的檔
+$thrFile = Join-Path $logDir 'thresholds.json'
 [ordered]@{ Model = $prof.Model; CPU_WARN = $CPU_WARN; GPU_WARN = $GPU_WARN; GPU_CHECK = $GPU_CHECK
             SSD_WARN = $SSD_WARN; SSD_CRIT = $SSD_CRIT; RAM_LOW = $RAM_LOW; CpuBasis = $basis.CPU; GpuBasis = $basis.GPU } |
-    ConvertTo-Json | Out-File (Join-Path $logDir 'thresholds.json') -Encoding utf8
+    ConvertTo-Json | Out-File "$thrFile.tmp" -Encoding utf8
+Move-Item "$thrFile.tmp" $thrFile -Force
 
 function Show-Toast([string]$title, [string]$body) {
     [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
@@ -173,8 +180,9 @@ if ($Mode -eq 'Check') {
 }
 
 if ($Mode -eq 'Daily') {
-    # 22:00 電腦關機或睡眠時，排程會在下次開機補跑；中午前補跑的算前一天，不然會報出「今天 0 筆」
-    $day  = if ((Get-Date).Hour -lt 12) { (Get-Date).Date.AddDays(-1) } else { (Get-Date).Date }
+    # 22:00 電腦關機或睡眠時，排程會在下次開機補跑（不管幾點醒來）；22:00 前跑的都是補跑，算前一天，
+    # 不然會報出「今天 0 筆」
+    $day  = if ((Get-Date).Hour -lt 22) { (Get-Date).Date.AddDays(-1) } else { (Get-Date).Date }
     $rows = @(Get-Rows $day | Where-Object { [datetime]$_.Time -lt $day.AddDays(1) })
     $n    = $rows.Count
     function Stat($col) {

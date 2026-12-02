@@ -39,7 +39,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<這個 skill 的資料夾>
 ## 3. 判讀重點
 
 通知門檻**依機型自動決定**，這台實際用的數字和依據看摘要「門檻依機型」那行（來源 `logs\thresholds.json`、機型資料 `logs\machine-profile.json`）：
-- CPU：主機板設定的降頻點（ACPI Passive），但不超過強制關機點減 10；沒有降頻點就用關機點減 10；都沒有用 95°C
+- CPU：主機板設定的降頻點（ACPI Passive），但不超過強制關機點減 10；沒有降頻點就用關機點減 10；都沒有用 95°C；最後限制在 85～100°C
 - 顯卡：NVIDIA 用驅動回報的目標溫度；沒有就用降速溫度減 5；都沒有用 87°C。**內顯（Intel Arc／AMD）不另外判斷**：GPU_C 跟 CPU_C 是同一個溫度區，看 CPU 門檻
 - SSD 持續 ≥80°C（任一筆 ≥85°C 算危險）、可用記憶體持續 <500 MB：各機型通用
 - 想固定用自己的數字：安裝資料夾 `alert-check.ps1` 開頭的 `$OVERRIDE`

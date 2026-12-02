@@ -82,7 +82,8 @@ if (-not $old -or ((Get-Date) - (Get-Item $prof).LastWriteTime).TotalHours -ge 2
         AcpiCriticalC = $critical
         Ssd           = $disk.FriendlyName
         SsdTempMaxC   = $ssd.TemperatureMax   # NVMe 多半回報的是 SSD 內建的警告溫度，不是歷史最高溫
-    } | ConvertTo-Json | Out-File $prof -Encoding utf8
+    } | ConvertTo-Json | Out-File "$prof.tmp" -Encoding utf8
+    Move-Item "$prof.tmp" $prof -Force   # 寫完再換名，通知排程不會讀到寫一半的檔
 }
 
 $hdr = 'Time,SSD_C,SSD_MaxC,CPU_Load,GPU_C,GPU_Load,GPU_W,AC,Battery,FreeRAM_MB,CPU_C'
