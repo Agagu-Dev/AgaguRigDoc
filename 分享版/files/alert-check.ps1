@@ -36,9 +36,18 @@ function Write-Alert([string]$text) {
 }
 
 function Get-Rows([datetime]$since) {
-    Get-ChildItem $logDir -Filter 'temps-*.csv' | Sort-Object Name | Select-Object -Last 2 |
-        ForEach-Object { Import-Csv $_.FullName } |
-        Where-Object { [datetime]$_.Time -ge $since }
+    # 只讀 $since 之後的月份檔；只看最近一小時內（每 15 分鐘的檢查）就只讀檔尾，
+    # 月底記錄檔四萬多行時不用整檔解析
+    $tailN = if (((Get-Date) - $since).TotalMinutes -le 60) { 90 } else { 0 }
+    Get-ChildItem $logDir -Filter 'temps-*.csv' | Sort-Object Name |
+        Where-Object { $_.Name -ge ('temps-{0:yyyy-MM}.csv' -f $since) } |
+        ForEach-Object {
+            if ($tailN) {
+                $hdr = Get-Content $_.FullName -TotalCount 1 -Encoding UTF8
+                @($hdr) + @(Get-Content $_.FullName -Tail $tailN -Encoding UTF8 | Where-Object { $_ -ne $hdr }) | ConvertFrom-Csv
+            } else { Import-Csv $_.FullName }
+        } |
+        Where-Object { $_.Time -and [datetime]$_.Time -ge $since }
 }
 
 function Num($v) { if ("$v" -match '^\s*-?[\d.]+\s*$') { [double]$v } else { $null } }
@@ -84,9 +93,9 @@ function Find-Issues($rows, [bool]$checkGap) {
     }
 
     if ($checkGap) {
-        $last = Get-ChildItem $logDir -Filter 'temps-*.csv' | Sort-Object Name | Select-Object -Last 1 |
-                ForEach-Object { Import-Csv $_.FullName | Select-Object -Last 1 }
-        if (-not $last -or ((Get-Date) - [datetime]$last.Time).TotalMinutes -gt 20) {
+        $lastTime = Get-ChildItem $logDir -Filter 'temps-*.csv' | Sort-Object Name | Select-Object -Last 1 |
+                    ForEach-Object { "$(Get-Content $_.FullName -Tail 1 -Encoding UTF8)".Split(',')[0] -as [datetime] }
+        if (-not $lastTime -or ((Get-Date) - $lastTime).TotalMinutes -gt 20) {
             $issues += @{ Key='logger_stopped'; Title='機醫 RigDoc 的背景記錄好像停了'
                 Body='超過 20 分鐘沒有新的記錄，請確認排程 RigDoc-Temps。'
                 Detail='解法：重新執行安裝包裡的「安裝.bat」' }
