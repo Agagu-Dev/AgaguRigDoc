@@ -6,6 +6,12 @@ $smi    = 'C:\Windows\System32\nvidia-smi.exe'
 $hasNv  = Test-Path $smi
 $gpuName = (Get-CimInstance Win32_VideoController | Select-Object -First 1).Name
 $logDir = Join-Path $PSScriptRoot 'logs'
+# 顏色門檻跟通知一致：讀 alert-check.ps1 依機型算好的 thresholds.json；沒有就用預設值
+$thr = Join-Path $logDir 'thresholds.json'
+$t = if (Test-Path $thr) { Get-Content $thr -Raw -Encoding UTF8 | ConvertFrom-Json }
+$cpuW = if ($t.CPU_WARN) { [int]$t.CPU_WARN } else { 95 }
+$gpuW = if ($t.GPU_WARN) { [int]$t.GPU_WARN } else { 87 }
+$ssdW = if ($t.SSD_WARN) { [int]$t.SSD_WARN } else { 80 }
 
 function Bar([double]$pct, [int]$w = 30) {
     $n = [int][math]::Round([math]::Min(100, [math]::Max(0, $pct)) * $w / 100)
@@ -73,7 +79,7 @@ while ($true) {
     }
     if ($cpuT) {
         $tzNote = if ($hasNv) { '' } else { '   （內顯與 CPU 同一顆晶片，也就是顯卡溫度）' }
-        Line 'CPU溫度' ([double]$cpuT) ("{0} °C{1}" -f $cpuT, $tzNote) 85 95
+        Line 'CPU溫度' ([double]$cpuT) ("{0} °C{1}" -f $cpuT, $tzNote) ($cpuW - 10) $cpuW
     } else {
         Write-Host 'CPU溫度   （這台電腦沒有提供 CPU 溫度給 Windows）' -ForegroundColor DarkGray
     }
@@ -81,7 +87,7 @@ while ($true) {
     Line '硬碟'   $dkP  ("{0,3}%   讀 {1} MB/s  寫 {2} MB/s" -f [int]$dkP, $rd, $wr) 70 95
     if ($gpu) {
         Line '顯卡'     ([double]$gpu[2]) ("{0,3}%   {1}" -f $gpu[2], $gpu[0]) 80 95
-        Line '顯卡溫度' ([double]$gpu[1]) ("{0} °C   顯示記憶體 {1}/{2} MB   {3} W" -f $gpu[1], $gpu[3], $gpu[4], $gpu[5]) 80 87
+        Line '顯卡溫度' ([double]$gpu[1]) ("{0} °C   顯示記憶體 {1}/{2} MB   {3} W" -f $gpu[1], $gpu[3], $gpu[4], $gpu[5]) ($gpuW - 7) $gpuW
     } else {
         # 非 NVIDIA（例：Intel Arc 內顯）：負載取 3D 引擎；溫度跟 CPU 同一顆晶片，已在上面「CPU溫度」顯示
         $gU = (Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine |
@@ -90,7 +96,7 @@ while ($true) {
         Line '顯卡' $gU ("{0,3}%   {1}" -f $gU, $gpuName) 80 95
     }
     if ("$ssd" -match '^\d+$') {
-        Line 'SSD溫度' ([double]$ssd) ("{0} °C   （{1} 的記錄）" -f $ssd, $ssdAt.Substring(11)) 70 80
+        Line 'SSD溫度' ([double]$ssd) ("{0} °C   （{1} 的記錄）" -f $ssd, $ssdAt.Substring(11)) ($ssdW - 10) $ssdW
     } else {
         Write-Host 'SSD溫度   （尚無記錄，背景排程每分鐘寫一次）' -ForegroundColor DarkGray
     }
