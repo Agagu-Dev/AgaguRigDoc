@@ -52,14 +52,14 @@ if (-not $Elevated) {
     $lnk.TargetPath       = 'powershell.exe'
     $lnk.Arguments        = "-NoProfile -ExecutionPolicy Bypass -File `"$dest\live-view.ps1`""
     $lnk.WorkingDirectory = $dest
-    $lnk.IconLocation     = 'C:\Windows\System32\taskmgr.exe,0'
+    $lnk.IconLocation     = "$dest\icons\rigdoc.ico,0"   # 圖示由 分享版\tools\make-icons.ps1 產生
     $lnk.Save()
     # 歷史圖表：產生本機網頁後用預設瀏覽器打開，視窗隱藏
     $lnk = $ws.CreateShortcut((Join-Path $desktop $names[1]))
     $lnk.TargetPath       = 'powershell.exe'
     $lnk.Arguments        = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$dest\report.ps1`""
     $lnk.WorkingDirectory = $dest
-    $lnk.IconLocation     = 'C:\Windows\System32\perfmon.exe,0'
+    $lnk.IconLocation     = "$dest\icons\rigdoc-history.ico,0"
     $lnk.Save()
 
     # 有裝 Claude Code（有 %USERPROFILE%\.claude）就順便裝 skill，讓 Claude 被問到效能／溫度時會來查機醫記錄
