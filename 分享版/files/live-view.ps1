@@ -21,8 +21,23 @@ function Line([string]$label, [double]$pct, [string]$text, [double]$warn, [doubl
     Write-Host "  $text"
 }
 
+# CPU 負載與「CPU 效能 %」：讀原始計數器、跟上一輪的差值自己算（同 claude-skill\rigdoc\summary.ps1）。
+# 單次讀格式化 WMI 值不可靠；效能 % = 實際速度 ÷ 基礎時脈，跟工作管理員「速度」同源，被限速時會卡在 20% 左右
+function Get-CpuRaw {
+    @{ T = Get-CimInstance Win32_PerfRawData_PerfOS_Processor -Filter "Name='_Total'"
+       P = Get-CimInstance Win32_PerfRawData_Counters_ProcessorInformation -Filter "Name='_Total'" }
+}
+$baseMHz = (Get-CimInstance Win32_Processor | Select-Object -First 1).MaxClockSpeed
+$prev = Get-CpuRaw; Start-Sleep -Seconds 1
+
 while ($true) {
-    $cpu  = [double](Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'").PercentProcessorTime
+    $raw = Get-CpuRaw
+    $cpu = 0; $perf = $null
+    $dt = $raw.T.Timestamp_Sys100NS - $prev.T.Timestamp_Sys100NS
+    if ($dt -gt 0) { $cpu = [math]::Max(0, [math]::Round(100 * (1 - ($raw.T.PercentProcessorTime - $prev.T.PercentProcessorTime) / $dt))) }
+    $dB = $raw.P.PercentProcessorPerformance_Base - $prev.P.PercentProcessorPerformance_Base
+    if ($dB -gt 0) { $perf = [math]::Round(($raw.P.PercentProcessorPerformance - $prev.P.PercentProcessorPerformance) / $dB) }
+    $prev = $raw
     $os   = Get-CimInstance Win32_OperatingSystem
     $tot  = [math]::Round($os.TotalVisibleMemorySize / 1KB)
     $free = [math]::Round($os.FreePhysicalMemory / 1KB)
@@ -50,8 +65,15 @@ while ($true) {
     Write-Host ("  機醫 RigDoc 即時監控   {0:yyyy-MM-dd HH:mm:ss}   （每 2 秒更新）" -f (Get-Date)) -ForegroundColor Cyan
     Write-Host ''
     Line 'CPU'    $cpu  ("{0,3}%" -f $cpu) 70 90
+    if ($null -ne $perf) {
+        $ghz = if ($baseMHz) { '（約 {0:N1} GHz）' -f ($baseMHz * $perf / 100000) } else { '' }
+        $throttled = $perf -lt 80 -and $cpu -ge 25
+        $note = if ($perf -ge 80) { '' } elseif ($throttled) { '   ⚠ 在忙卻跑不快：硬體正在限速（過熱、顯卡搶功耗、蓋螢幕）' } else { '   閒置降頻，正常' }
+        Write-Host ("CPU效能   {0,3}%{1}{2}" -f $perf, $ghz, $note) -ForegroundColor $(if ($throttled) { 'Yellow' } else { 'Gray' })
+    }
     if ($cpuT) {
-        Line 'CPU溫度' ([double]$cpuT) ("{0} °C" -f $cpuT) 85 95
+        $tzNote = if ($hasNv) { '' } else { '   （內顯與 CPU 同一顆晶片，也就是顯卡溫度）' }
+        Line 'CPU溫度' ([double]$cpuT) ("{0} °C{1}" -f $cpuT, $tzNote) 85 95
     } else {
         Write-Host 'CPU溫度   （這台電腦沒有提供 CPU 溫度給 Windows）' -ForegroundColor DarkGray
     }
@@ -61,18 +83,11 @@ while ($true) {
         Line '顯卡'     ([double]$gpu[2]) ("{0,3}%   {1}" -f $gpu[2], $gpu[0]) 80 95
         Line '顯卡溫度' ([double]$gpu[1]) ("{0} °C   顯示記憶體 {1}/{2} MB   {3} W" -f $gpu[1], $gpu[3], $gpu[4], $gpu[5]) 80 87
     } else {
-        # 非 NVIDIA（例：Intel Arc 內顯）：負載取 3D 引擎；溫度取晶片溫度（內顯與 CPU 同一顆晶片，Windows 不提供內顯獨立溫度）
+        # 非 NVIDIA（例：Intel Arc 內顯）：負載取 3D 引擎；溫度跟 CPU 同一顆晶片，已在上面「CPU溫度」顯示
         $gU = (Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine |
                Where-Object Name -like '*engtype_3D' | Measure-Object UtilizationPercentage -Sum).Sum
         $gU = [math]::Min(100, [int]$gU)
-        $tz = (Get-CimInstance Win32_PerfFormattedData_Counters_ThermalZoneInformation | Measure-Object Temperature -Maximum).Maximum
         Line '顯卡' $gU ("{0,3}%   {1}" -f $gU, $gpuName) 80 95
-        if ($tz -gt 273) {
-            $tc = [math]::Round($tz - 273.15)
-            Line '晶片溫度' $tc ("{0} °C   （內顯與 CPU 共用同一顆晶片）" -f $tc) 80 87
-        } else {
-            Write-Host '晶片溫度  （這台讀不到）' -ForegroundColor DarkGray
-        }
     }
     if ("$ssd" -match '^\d+$') {
         Line 'SSD溫度' ([double]$ssd) ("{0} °C   （{1} 的記錄）" -f $ssd, $ssdAt.Substring(11)) 70 80
