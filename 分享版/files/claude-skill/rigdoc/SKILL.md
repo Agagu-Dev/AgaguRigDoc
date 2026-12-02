@@ -28,11 +28,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<這個 skill 的資料夾>
 |---|---|
 | Time | 時間。兩筆之間斷很久 = 關機或睡眠 |
 | SSD_C / SSD_MaxC | SSD 目前溫度／SSD 回報的 TemperatureMax（多半是內建警告溫度，不是歷史最高溫） |
-| CPU_Load | CPU 負載 % |
+| CPU_Load | CPU 負載 %（1.0.0 起改用原始計數器 1 秒差值，比舊版準） |
+| CPU_Perf | CPU 效能 % = 實際速度 ÷ 基礎時脈（1.0.0 起才有）。正常約 100～175%，被限速常卡在 20～25% |
+| TZ_Limit | 主機板降頻程度 %（1.0.0 起才有）。100＝沒限制，低於 100＝主機板正在因溫度壓低 CPU 速度 |
 | CPU_C | CPU 溫度（Windows 溫度區，主機板量的 CPU 附近溫度，**不是核心溫度**，可能跟 HWiNFO 差幾度） |
 | GPU_C / GPU_Load / GPU_W | 顯卡溫度、負載 %、功耗 W（NVIDIA）。非 NVIDIA 電腦：GPU_C 是晶片溫度、GPU_W 空白 |
 | AC / Battery | 1＝插電、0＝用電池；電量 % |
 | FreeRAM_MB | 可用記憶體 MB |
+| CPU_Core / CPU_TjDist | **精準溫度模組**（可選，`RigDoc\lhm` 存在才有）：CPU 核心真實溫度、離降頻點（TjMax）幾度。有值時以它判斷 CPU 過熱，CPU_C 只當參考；AMD 等讀不到 TjMax 時 CPU_TjDist 空白 |
 
 同資料夾還有：`alerts.log`（跳過的通知與完整解法）、`daily-report.txt`（每天 22:00 的統計）。
 
@@ -42,6 +45,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<這個 skill 的資料夾>
 - CPU：主機板設定的降頻點（ACPI Passive），但不超過強制關機點減 10；沒有降頻點就用關機點減 10；都沒有用 95°C；最後限制在 85～100°C
 - 顯卡：NVIDIA 用驅動回報的目標溫度；沒有就用降速溫度減 5；都沒有用 87°C。**內顯（Intel Arc／AMD）不另外判斷**：GPU_C 跟 CPU_C 是同一個溫度區，看 CPU 門檻
 - SSD 持續 ≥80°C（任一筆 ≥85°C 算危險）、可用記憶體持續 <500 MB：各機型通用
+- **被限速**（最直接的「電腦變慢」證據，溫度讀不準時以它為準）：插電，且「CPU 負載 ≥25% 但 CPU_Perf <50%」或「TZ_Limit <100」，累計 5 分鐘就通知。摘要「CPU 效能」那行有分鐘數和時刻
+- 有精準溫度模組時：CPU 核心離 TjMax ≤5°C（讀不到 TjMax 時核心 ≥90°C）持續就通知，主機板溫度區不再重複報。模組狀態：`powershell -ExecutionPolicy Bypass -File $env:USERPROFILE\RigDoc\precise-temp.ps1 -Status`；沒裝不要主動幫使用者裝（要下載第三方檔案、裝核心驅動），只說明可以裝
 - 想固定用自己的數字：安裝資料夾 `alert-check.ps1` 開頭的 `$OVERRIDE`
 
 **SSD_MaxC 不是歷史最高溫**：Windows 的 TemperatureMax 在 NVMe 上多半是 SSD 內建的警告溫度，從第一筆起就固定不變。不要說 SSD「曾經到過」這個溫度。
@@ -72,6 +77,11 @@ https://github.com/Agagu-Dev/AgaguRigDoc → 下載 ZIP → 解壓縮 → 進「
 在裝好之前，可以先用即時資訊回答（工作管理員、`Get-CimInstance`、`nvidia-smi`），但要說明沒有歷史記錄可以比對。
 
 ## 5. 其他可以用的工具（分享版）
+
+- 歷史圖表：`%USERPROFILE%\RigDoc\report.ps1`（桌面「機醫 RigDoc 歷史圖表」），產生 `logs\report.html` 並用瀏覽器打開；使用者想「看圖」「看趨勢」時建議這個
+- 語言：介面跟著 Windows 顯示語言（中文／英文），安裝資料夾放 `lang.txt`（zh 或 en）可固定；本摘要固定中文，回答時用使用者的語言
+- 版本：安裝資料夾的 `VERSION`（摘要開頭會印）；每天 22:00 會查 GitHub 有沒有新版並通知，更新方式是重新下載 ZIP、再點一次「安裝.bat」，記錄會保留
+- 記錄只保留 6 個月（`alert-check.ps1` 的 `$KEEP_MONTHS`）
 
 - 即時視窗：`%USERPROFILE%\RigDoc\live-view.ps1`（加 `-Once` 只顯示一次）
 - 測試通知：`%USERPROFILE%\RigDoc\alert-check.ps1 -Test`

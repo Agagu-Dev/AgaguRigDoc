@@ -5,11 +5,25 @@ $dir  = Join-Path $PSScriptRoot 'logs'
 if (-not (Test-Path $dir)) { New-Item -ItemType Directory $dir | Out-Null }
 $file = Join-Path $dir ("temps-{0:yyyy-MM}.csv" -f (Get-Date))
 
-# SSD 溫度（需管理員 / SYSTEM）
-$ssd = Get-PhysicalDisk | Select-Object -First 1 | Get-StorageReliabilityCounter
+# SSD 溫度（需管理員 / SYSTEM）：有多顆硬碟時取目前最熱的那顆
+$ssd = @(Get-PhysicalDisk | Get-StorageReliabilityCounter | Where-Object { $_.Temperature -gt 0 }) |
+       Sort-Object Temperature -Descending | Select-Object -First 1
 
-# CPU 負載、可用記憶體
-$cpu = (Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average
+# CPU 負載與 CPU 效能 %：讀兩次原始計數器、間隔 1 秒算差值（同 summary.ps1 的做法）。
+# 效能 % = 實際速度 ÷ 基礎時脈；「CPU 在忙卻 <80%」就是被限速的直接證據，不需要讀核心溫度
+function Get-CpuRaw {
+    @{ T = Get-CimInstance Win32_PerfRawData_PerfOS_Processor -Filter "Name='_Total'"
+       P = Get-CimInstance Win32_PerfRawData_Counters_ProcessorInformation -Filter "Name='_Total'" }
+}
+$ra = Get-CpuRaw; Start-Sleep -Seconds 1; $rb = Get-CpuRaw
+$cpu = ''; $cpuPerf = ''
+$dt = $rb.T.Timestamp_Sys100NS - $ra.T.Timestamp_Sys100NS
+if ($dt -gt 0) { $cpu = [math]::Max(0, [math]::Round(100 * (1 - ($rb.T.PercentProcessorTime - $ra.T.PercentProcessorTime) / $dt))) }
+$dB = $rb.P.PercentProcessorPerformance_Base - $ra.P.PercentProcessorPerformance_Base
+if ($dB -gt 0) { $cpuPerf = [math]::Round(($rb.P.PercentProcessorPerformance - $ra.P.PercentProcessorPerformance) / $dB) }
+if ($cpu -eq '') { $cpu = (Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average }
+
+# 可用記憶體
 $freeMB = [math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1KB)
 
 # 電源狀態
@@ -32,11 +46,14 @@ if ($ac -eq 1) {
 
 # CPU 溫度：Windows 溫度區（ACPI Thermal Zone），取所有區的最高值。
 # 是主機板量到的 CPU 附近溫度，不是晶片核心溫度；有些電腦沒有或數值不準，讀不到就留空。
-$cpuT = ''
-$z = Get-CimInstance Win32_PerfFormattedData_Counters_ThermalZoneInformation |
-     ForEach-Object { [int]$_.Temperature - 273 } | Where-Object { $_ -gt 0 -and $_ -lt 125 } |
+$cpuT = ''; $tzLimit = ''
+$tzs = @(Get-CimInstance Win32_PerfFormattedData_Counters_ThermalZoneInformation)
+$z = $tzs | ForEach-Object { [int]$_.Temperature - 273 } | Where-Object { $_ -gt 0 -and $_ -lt 125 } |
      Measure-Object -Maximum
 if ($z.Count) { $cpuT = $z.Maximum }
+# 主機板的降頻程度（PercentPassiveLimit）：100＝沒限制，低於 100＝主機板正在因溫度壓低 CPU 速度
+$l = $tzs | Where-Object { $_.PercentPassiveLimit -gt 0 } | Measure-Object PercentPassiveLimit -Minimum
+if ($l.Count) { $tzLimit = $l.Minimum }
 
 # 非 NVIDIA（例：Intel Arc 內顯）：Windows 不提供內顯獨立溫度，GPU_C 沿用上面的溫度區（內顯與 CPU 同一顆晶片）
 # ＋內顯 3D 負載；內顯不會有喚醒獨顯的耗電問題，電池時也記
@@ -68,7 +85,7 @@ if (-not $old -or ((Get-Date) - (Get-Item $prof).LastWriteTime).TotalHours -ge 2
             if (-not $nvSlow   -and $l -match 'GPU Slowdown Temp\s*:\s*(\d+)')      { $nvSlow   = [int]$Matches[1] }
         }
     }
-    $disk = Get-PhysicalDisk | Select-Object -First 1
+    $disk = @(Get-PhysicalDisk)
     [ordered]@{
         Updated       = (Get-Date).ToString('s')
         Model         = ((Get-CimInstance Win32_ComputerSystem | ForEach-Object { "$($_.Manufacturer) $($_.Model)" }) -join '').Trim()
@@ -80,20 +97,30 @@ if (-not $old -or ((Get-Date) - (Get-Item $prof).LastWriteTime).TotalHours -ge 2
         NvSlowdownC   = $nvSlow
         AcpiPassiveC  = $passive
         AcpiCriticalC = $critical
-        Ssd           = $disk.FriendlyName
+        Ssd           = (@($disk | ForEach-Object FriendlyName) -join '／')
         SsdTempMaxC   = $ssd.TemperatureMax   # NVMe 多半回報的是 SSD 內建的警告溫度，不是歷史最高溫
     } | ConvertTo-Json | Out-File "$prof.tmp" -Encoding utf8
     Move-Item "$prof.tmp" $prof -Force   # 寫完再換名，通知排程不會讀到寫一半的檔
 }
 
-$hdr = 'Time,SSD_C,SSD_MaxC,CPU_Load,GPU_C,GPU_Load,GPU_W,AC,Battery,FreeRAM_MB,CPU_C'
+# 精準溫度模組（可選，precise-temp.ps1 裝的）：有裝才讀 CPU 核心溫度，沒裝兩欄留空
+$core = ''; $tjDist = ''
+if (Test-Path (Join-Path $PSScriptRoot 'lhm\LibreHardwareMonitorLib.dll')) {
+    . (Join-Path $PSScriptRoot 'core-temp.ps1')
+    $ct = Read-CoreTemp (Join-Path $PSScriptRoot 'lhm')
+    if ($null -ne $ct.Core)   { $core   = [math]::Round($ct.Core) }
+    if ($null -ne $ct.TjDist) { $tjDist = [math]::Round($ct.TjDist) }
+}
+
+# 新欄位一律加在最後面，舊資料少的欄位讀起來就是空白
+$hdr = 'Time,SSD_C,SSD_MaxC,CPU_Load,GPU_C,GPU_Load,GPU_W,AC,Battery,FreeRAM_MB,CPU_C,CPU_Perf,TZ_Limit,CPU_Core,CPU_TjDist'
 if (-not (Test-Path $file)) {
     $hdr | Out-File $file -Encoding utf8
-} elseif ((Get-Content $file -TotalCount 1 -Encoding UTF8) -notmatch 'CPU_C') {
-    # 舊版記錄檔沒有 CPU_C 欄：只換標題列，舊資料該欄留空
+} elseif ((Get-Content $file -TotalCount 1 -Encoding UTF8) -ne $hdr) {
+    # 舊版記錄檔欄位比較少：只換標題列，舊資料新欄位留空
     $all = @(Get-Content $file -Encoding UTF8); $all[0] = $hdr
     $all | Out-File $file -Encoding utf8
 }
-('{0:yyyy-MM-dd HH:mm:ss},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10}' -f (Get-Date),
-    $ssd.Temperature, $ssd.TemperatureMax, $cpu, $gT, $gU, $gW, $ac, $batt, $freeMB, $cpuT) |
+('{0:yyyy-MM-dd HH:mm:ss},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10},{11},{12},{13},{14}' -f (Get-Date),
+    $ssd.Temperature, $ssd.TemperatureMax, $cpu, $gT, $gU, $gW, $ac, $batt, $freeMB, $cpuT, $cpuPerf, $tzLimit, $core, $tjDist) |
     Out-File $file -Append -Encoding utf8

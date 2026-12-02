@@ -1,0 +1,165 @@
+﻿# 機醫 RigDoc 自動測試：在暫存資料夾用假資料跑 alert-check.ps1、log-temps.ps1、summary.ps1，
+# 檢查門檻計算、各種通知、每日報告、記錄保留、新版提醒。不會跳真的通知、不會連網、不動已安裝的機醫。
+# 執行：powershell -NoProfile -ExecutionPolicy Bypass -File 分享版\tests\run-tests.ps1
+#   全部通過 exit 0；有失敗 exit 1
+$ErrorActionPreference = 'Continue'   # 子程序的 stderr 不要中斷測試，結果靠下面的 Check 判斷
+$src = Join-Path (Split-Path $PSScriptRoot) 'files'
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("rigdoc-test-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$logs = Join-Path $tmp 'logs'
+New-Item -ItemType Directory $logs -Force | Out-Null
+$utf8Bom = New-Object Text.UTF8Encoding $true
+function Save([string]$path, [string]$text) { [IO.File]::WriteAllText($path, $text, $utf8Bom) }
+
+# 測試用 alert-check：通知改成印出 TOAST:，連網查版本改成固定回 9.9.9
+$ac = [IO.File]::ReadAllText((Join-Path $src 'alert-check.ps1'), [Text.Encoding]::UTF8)
+$ac = $ac -replace 'function Show-Toast\(\[string\]\$title, \[string\]\$body\) \{', 'function Show-Toast([string]$title, [string]$body) { "TOAST: $title"; return'
+$ac = $ac -replace '(?m)^(\s*)\$latest = .*$', '$1$latest = ''9.9.9'''
+Save (Join-Path $tmp 'alert-check.ps1') $ac
+Copy-Item (Join-Path $src 'log-temps.ps1'), (Join-Path $src 'VERSION'), (Join-Path $src 'lang.ps1'), (Join-Path $src 'core-temp.ps1'), (Join-Path $src 'report.ps1') $tmp
+$langTxt = Join-Path $tmp 'lang.txt'
+Save $langTxt 'zh'   # 預設用中文跑，英文另外測；不受測試機的 Windows 語言影響
+$summary = Join-Path $src 'claude-skill\rigdoc\summary.ps1'
+
+$script:fail = 0; $script:pass = 0
+function Check([string]$name, [bool]$ok, [string]$got = '') {
+    if ($ok) { $script:pass++; Write-Host "  ✅ $name" -ForegroundColor Green }
+    else { $script:fail++; Write-Host "  ❌ $name    實際：$got" -ForegroundColor Red }
+}
+function Run([string]$mode) {
+    @(& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $tmp 'alert-check.ps1') -Mode $mode 2>&1 | ForEach-Object { "$_" })
+}
+function Reset-State { Remove-Item (Join-Path $logs 'alert-state.json'), (Join-Path $logs 'alerts.log') -ErrorAction SilentlyContinue }
+function Set-Profile([string]$json) {
+    $p = Join-Path $logs 'machine-profile.json'
+    if ($json) { Save $p $json } else { Remove-Item $p -ErrorAction SilentlyContinue }
+}
+function Get-Thr { [IO.File]::ReadAllText((Join-Path $logs 'thresholds.json'), [Text.Encoding]::UTF8) | ConvertFrom-Json }
+$hdr = 'Time,SSD_C,SSD_MaxC,CPU_Load,GPU_C,GPU_Load,GPU_W,AC,Battery,FreeRAM_MB,CPU_C,CPU_Perf,TZ_Limit,CPU_Core,CPU_TjDist'
+# 最近幾分鐘的假記錄：$row 是 Time 之後的欄位
+function Set-Rows([string]$row, [int]$count = 6) {
+    Get-ChildItem $logs -Filter 'temps-*.csv' | Remove-Item
+    $now = Get-Date
+    $lines = @($hdr) + (1..$count | ForEach-Object { '{0:yyyy-MM-dd HH:mm:ss},{1}' -f $now.AddMinutes(-$count - 1 + $_), $row })
+    Save (Join-Path $logs ('temps-{0:yyyy-MM}.csv' -f $now)) (($lines -join "`r`n") + "`r`n")
+}
+$intel  = '{"Model":"Test iGPU","Nvidia":false,"Gpu":"Arc","AcpiPassiveC":109,"AcpiCriticalC":110}'
+$nvidia = '{"Model":"Test RTX","Nvidia":true,"NvQueried":true,"NvTargetC":87,"AcpiPassiveC":95,"AcpiCriticalC":105}'
+$normal = '40,84,30,50,5,,1,100,8000,50,150,100'
+
+try {
+    Write-Host '== 依機型算門檻 =='
+    $cases = @(
+        @{ N = '降頻點太接近關機點 109/110'; J = $intel; Cpu = 100; Gpu = $false },
+        @{ N = '降頻點 60（機殼溫度區）→ 85'; J = '{"Nvidia":false,"AcpiPassiveC":60,"AcpiCriticalC":105}'; Cpu = 85; Gpu = $false },
+        @{ N = '只有關機點 128 → 100'; J = '{"Nvidia":false,"AcpiCriticalC":128}'; Cpu = 100; Gpu = $false },
+        @{ N = 'NVIDIA 目標溫度 87、降頻點 95'; J = $nvidia; Cpu = 95; Gpu = 87 },
+        @{ N = 'NVIDIA 只有降速溫度 98 → 93'; J = '{"Nvidia":true,"NvQueried":true,"NvSlowdownC":98}'; Cpu = 95; Gpu = 93 },
+        @{ N = 'NVIDIA 什麼都沒回報 → 預設'; J = '{"Nvidia":true,"NvQueried":false}'; Cpu = 95; Gpu = 87 },
+        @{ N = '機型檔壞掉 → 預設'; J = '{"Nvidia":tr'; Cpu = 95; Gpu = 87 },
+        @{ N = '沒有機型檔 → 預設'; J = $null; Cpu = 95; Gpu = 87 }
+    )
+    Set-Rows $normal
+    foreach ($c in $cases) {
+        Set-Profile $c.J; Reset-State; Run 'Check' | Out-Null; $t = Get-Thr
+        $gpuOk = if ($c.Gpu -eq $false) { -not $t.GPU_CHECK } else { $t.GPU_CHECK -and $t.GPU_WARN -eq $c.Gpu }
+        Check $c.N ($t.CPU_WARN -eq $c.Cpu -and $gpuOk) "CPU=$($t.CPU_WARN) GPU=$($t.GPU_WARN) 檢查顯卡=$($t.GPU_CHECK)"
+    }
+    Check '門檻檔帶版本號' ((Get-Thr).Version -eq (Get-Content (Join-Path $src 'VERSION') -TotalCount 1).Trim()) (Get-Thr).Version
+
+    Write-Host '== 通知 =='
+    Set-Profile $intel
+    Reset-State; Set-Rows $normal
+    $o = Run 'Check'; Check '一切正常 → 不通知' (-not ($o -match 'TOAST')) ($o -join ' / ')
+
+    Reset-State; Set-Rows '40,84,90,101,50,,1,100,8000,101,150,100' 4
+    $o = Run 'Check'
+    Check '內顯過熱 → 報 CPU' ($o -match 'TOAST: CPU 過熱') ($o -join ' / ')
+    Check '內顯過熱 → 不重複報顯卡' (-not ($o -match 'TOAST: 顯卡')) ($o -join ' / ')
+    $o = Run 'Check'; Check '3 小時內同一問題不重複通知' (-not ($o -match 'TOAST')) ($o -join ' / ')
+
+    Set-Profile $nvidia; Reset-State
+    $o = Run 'Check'
+    Check 'NVIDIA 過熱 → CPU、顯卡都報' (($o -match 'TOAST: CPU 過熱') -and ($o -match 'TOAST: 顯卡過熱')) ($o -join ' / ')
+
+    Set-Profile $intel
+    Reset-State; Set-Rows '40,84,80,60,5,,1,100,8000,60,22,100'
+    $o = Run 'Check'; Check '插電、忙、效能 22% → 報限速' ($o -match 'TOAST: CPU 被限速') ($o -join ' / ')
+    Reset-State; Set-Rows '40,84,80,60,5,,0,60,8000,60,22,100'
+    $o = Run 'Check'; Check '用電池時效能低 → 不報限速' (-not ($o -match '限速')) ($o -join ' / ')
+    Reset-State; Set-Rows '40,84,5,45,5,,1,100,8000,45,20,100'
+    $o = Run 'Check'; Check '閒置降頻（負載 5%）→ 不報限速' (-not ($o -match '限速')) ($o -join ' / ')
+    Reset-State; Set-Rows '40,84,30,70,5,,1,100,8000,70,150,80'
+    $o = Run 'Check'; Check '主機板降頻 80% → 報限速' ($o -match 'TOAST: CPU 被限速') ($o -join ' / ')
+    Reset-State; Set-Rows '40,84,80,60,5,,1,100,8000,60,22,100' 4
+    $o = Run 'Check'; Check '限速只有 4 分鐘 → 不報' (-not ($o -match '限速')) ($o -join ' / ')
+    Reset-State; Set-Rows '40,84,20,50,5,,1,100,400,50,150,100'
+    $o = Run 'Check'; Check '記憶體剩 400 MB → 報記憶體' ($o -match 'TOAST: 記憶體快用完') ($o -join ' / ')
+
+    Write-Host '== 精準溫度（CPU_Core 欄）=='
+    Reset-State; Set-Rows '40,84,80,60,5,,1,100,8000,60,150,100,98,2'
+    $o = Run 'Check'; Check '核心離 TjMax 2°C → 報核心過熱' ($o -match 'TOAST: CPU 核心過熱') ($o -join ' / ')
+    Reset-State; Set-Rows '40,84,80,101,5,,1,100,8000,101,150,100,70,30'
+    $o = Run 'Check'; Check '核心 70°C 但溫度區 101 → 以核心為準不報' (-not ($o -match '過熱')) ($o -join ' / ')
+    Reset-State; Set-Rows '40,84,80,60,5,,1,100,8000,60,150,100,92,'
+    $o = Run 'Check'; Check '讀不到 TjMax、核心 92°C → 報（≥90）' ($o -match 'TOAST: CPU 核心過熱') ($o -join ' / ')
+
+    Write-Host '== 英文介面 =='
+    Save $langTxt 'en'
+    Reset-State; Set-Rows '40,84,90,101,50,,1,100,8000,101,150,100'
+    $o = Run 'Check'; Check 'lang.txt=en → 英文通知' ($o -match 'TOAST: CPU overheating') ($o -join ' / ')
+    Check '英文門檻依據' ((Get-Thr).CpuBasis -match 'firmware|default|precise') (Get-Thr).CpuBasis
+    Save $langTxt 'zh'
+
+    Write-Host '== 每日報告、記錄保留、新版提醒 =='
+    Reset-State; Set-Rows $normal
+    $old = Join-Path $logs 'temps-2020-01.csv'; Save $old "$hdr`r`n"
+    $keep = Join-Path $logs ('temps-{0:yyyy-MM}.csv' -f (Get-Date).AddMonths(-5)); Save $keep "$hdr`r`n"
+    Remove-Item (Join-Path $logs 'daily-report.txt') -ErrorAction SilentlyContinue
+    $o = Run 'Daily'
+    $rep = [IO.File]::ReadAllText((Join-Path $logs 'daily-report.txt'), [Text.Encoding]::UTF8)
+    Check '每日報告有寫入' ($rep -match '每日報告') $rep
+    Check '每日報告有限速分鐘數' ($rep -match '被限速') $rep
+    $expectDay = if ((Get-Date).Hour -lt 22) { (Get-Date).Date.AddDays(-1) } else { (Get-Date).Date }
+    Check '每日報告日期（22:00 前算前一天）' ($rep -match ('===== {0:yyyy-MM-dd} ' -f $expectDay)) $rep
+    Check '超過 6 個月的記錄被刪除' (-not (Test-Path $old))
+    Check '5 個月前的記錄保留' (Test-Path $keep)
+    Check '有新版 → 通知' ($o -match 'TOAST: 機醫 RigDoc 有新版 9.9.9') ($o -join ' / ')
+    $o = Run 'Daily'; Check '同一版只提醒一次' (-not ($o -match '有新版')) ($o -join ' / ')
+
+    Write-Host '== 記錄器 =='
+    $cur = Join-Path $logs ('temps-{0:yyyy-MM}.csv' -f (Get-Date))
+    $oldHdr = 'Time,SSD_C,SSD_MaxC,CPU_Load,GPU_C,GPU_Load,GPU_W,AC,Battery,FreeRAM_MB,CPU_C'
+    Save $cur ("$oldHdr`r`n" + ('{0:yyyy-MM-dd HH:mm:ss},40,84,10,50,1,,1,100,8000,50' -f (Get-Date).AddMinutes(-1)) + "`r`n")
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $tmp 'log-temps.ps1')
+    $lines = [IO.File]::ReadAllLines($cur, [Text.Encoding]::UTF8)
+    Check '舊版標題列自動換成新欄位' ($lines[0] -eq $hdr) $lines[0]
+    Check '新的一筆欄位數跟標題一致' (($lines[-1].Split(',')).Count -eq ($hdr.Split(',')).Count) $lines[-1]
+    $r = $lines[-1].Split(',')
+    Check '新的一筆有 CPU 負載和 CPU 效能' (($r[3] -match '^\d+$') -and ($r[11] -match '^\d+$')) $lines[-1]
+    Check '機型檔有寫出' (Test-Path (Join-Path $logs 'machine-profile.json'))
+    Check '沒有殘留 .tmp 檔' (-not (Get-ChildItem $logs -Filter '*.tmp'))
+
+    Write-Host '== 摘要 =='
+    Copy-Item (Join-Path $src 'VERSION') $tmp -Force
+    $s = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $summary -LogDir $logs -Hours 2 -NoLive 2>&1 | ForEach-Object { "$_" })
+    Check '摘要印出版本' (($s -match '機醫版本：\d') -as [bool]) (($s | Select-Object -First 5) -join ' / ')
+    Check '摘要印出 CPU 效能統計' (($s -match '^CPU 效能') -as [bool]) ($s -join ' / ')
+    Check '摘要印出門檻依據' (($s -match '門檻依機型') -as [bool]) ($s -join ' / ')
+
+    Write-Host '== 歷史圖表 =='
+    Set-Rows '40,84,80,60,5,,1,100,8000,60,22,100,75,25' 30
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $tmp 'report.ps1') -NoOpen 2>&1 | Out-Null
+    $html = Join-Path $logs 'report.html'
+    Check '產生 report.html' (Test-Path $html)
+    if (Test-Path $html) {
+        $h = [IO.File]::ReadAllText($html, [Text.Encoding]::UTF8)
+        Check '圖表帶資料與核心溫度欄' (($h -match '"CPU_Core"') -and ($h -match '"CPU_Perf"')) ($h.Substring(0, [math]::Min(300, $h.Length)))
+        Check '圖表不依賴外部 CDN' (-not ($h -match '<script[^>]+src=')) ''
+    }
+} finally {
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Write-Host ''
+Write-Host "通過 $script:pass 項、失敗 $script:fail 項" -ForegroundColor $(if ($script:fail) { 'Red' } else { 'Green' })
+exit [int]($script:fail -gt 0)

@@ -1,0 +1,73 @@
+RigDoc - PC health monitor
+==========================
+
+Records your PC's temperatures and performance in the background and tells you, in plain words,
+when something is wrong and how to fix it. Windows 10/11. Free and open source (MIT License).
+
+[Install]
+1. Extract the whole ZIP first (do not run it from inside the ZIP)
+2. Double-click "Install.bat"
+   - If you see "Windows protected your PC": click "More info" -> "Run anyway"
+   - When asked "Do you want to allow this app to make changes": click "Yes"
+3. When you see "Setup complete!" you are done; a test notification appears in the corner
+The language follows your Windows display language (Chinese or English). To force one, create
+RigDoc\lang.txt containing en or zh.
+
+[What you get]
+- Desktop "RigDoc": live window updated every 2 s: CPU, CPU performance (is it throttled?),
+  CPU temperature, memory, disk, GPU, SSD temperature and the 5 programs using the most memory.
+  Green = OK, yellow = high, red = too high. Close the window to exit.
+- Desktop "RigDoc History": opens a page in your browser with 24-hour / 7-day / 30-day charts of
+  temperatures, CPU load and performance (throttled periods shaded red) and free memory.
+- Background logging: one record per minute in <your user folder>\RigDoc\logs
+- Notifications with fixes: CPU / GPU / SSD overheating, CPU throttling, low memory
+  (the same problem is reported at most once every 3 hours)
+  - CPU / GPU limits are set automatically from the throttling temperatures your PC reports
+    (95°C / 87°C when nothing is reported). Integrated GPUs share the CPU die and use the CPU limit.
+  - Throttling: on AC power, the CPU is busy but runs below half its base clock, or the firmware
+    reports it is slowing the CPU, for 5 minutes in total. This catches slowdowns even on PCs whose
+    temperature readings are inaccurate.
+- Daily report: written to logs\daily-report.txt at 22:00; notifies only when something is wrong
+- Update notice: checks GitHub once a day and notifies you of a new version (never downloads or installs anything)
+- Records older than 6 months are deleted automatically
+
+[Resources]
+Almost none: a small script runs for 2-5 seconds once a minute; about 3 MB of records per month.
+
+[Limitations]
+- CPU temperature comes from the Windows thermal zone (measured by the motherboard near the CPU),
+  not the core sensor, so it may differ from HWiNFO by a few degrees; some PCs do not provide it.
+  When in doubt, trust the throttling notice: whether the PC slows down matters more than the exact number.
+- NVIDIA GPUs report their own temperature; integrated GPUs show the chip temperature.
+- With several drives, the SSD temperature is the hottest drive at that moment.
+
+[Optional: precise temperature module]
+Setup asks whether to add it (default: no). With it, RigDoc reads the real CPU core temperature,
+judges CPU overheating by the distance to the throttling point (TjMax), and the live window and
+history chart get a "CPU core (precise)" line.
+- It downloads LibreHardwareMonitor (~6.5 MB, open source) from GitHub and installs the PawnIO kernel
+  driver (Microsoft-signed, ~3.3 MB). File hashes are verified before anything is installed. A few
+  antivirus tools may warn about the driver.
+- Add it later / check it / remove it (in PowerShell):
+    powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\RigDoc\precise-temp.ps1" -Install
+    powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\RigDoc\precise-temp.ps1" -Status
+    powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\RigDoc\precise-temp.ps1" -Uninstall -RemoveDriver
+  (-RemoveDriver also removes the PawnIO driver; leave it out if other software such as FanControl uses it)
+
+[Privacy]
+- All records stay on this PC in <your user folder>\RigDoc\logs; nothing is uploaded.
+- The only network access is reading the version file (VERSION) on GitHub once a day; no data
+  about your PC is sent. To turn it off, open RigDoc\alert-check.ps1 in Notepad and change
+  $UPDATE_CHECK = $true to $false. (Adding the precise module downloads its files from GitHub once; nothing is uploaded.)
+- Recorded: temperatures, load, free memory, power state, hardware model names. Not recorded:
+  your files, websites or accounts. (The live window shows the top memory users but does not save them.)
+
+[Uninstall]
+Double-click "Uninstall.bat" -> click "Yes". Records are kept; delete the RigDoc folder if you do not need them.
+If the precise module is installed, you are asked whether to remove the PawnIO driver too.
+
+[Using it with Claude Code]
+If Claude Code is installed, setup also adds the skill "rigdoc" (in <your user folder>\.claude\skills\rigdoc).
+Ask Claude "why is my PC slow" or "is my CPU too hot" and it will check RigDoc's records first.
+
+License: MIT (see LICENSE). Source: https://github.com/Agagu-Dev/AgaguRigDoc

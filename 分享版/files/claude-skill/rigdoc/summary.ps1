@@ -28,6 +28,8 @@ $last  = $files | Select-Object -Last 1 | ForEach-Object { Import-Csv $_.FullNam
 
 "== 機醫 RigDoc 摘要：最近 $Hours 小時（{0:yyyy-MM-dd HH:mm} 產生）==" -f $now
 "記錄資料夾：$LogDir（最早記錄 {0}）" -f ($files[0].BaseName -replace 'temps-', '')
+$ver = "$(Get-Content (Join-Path (Split-Path $LogDir) 'VERSION') -TotalCount 1 -Encoding UTF8)".Trim()
+"機醫版本：$(if ($ver) { $ver } else { '1.0.0 之前的舊版（重新執行安裝.bat 可更新）' })"
 if ($last) {
     $age = [int]($now - [datetime]$last.Time).TotalMinutes
     $st  = if ($age -le 5) { '背景記錄正常' } elseif ($age -le 20) { '稍有延遲' } else { '⚠ 超過 20 分鐘沒新記錄（剛開機／睡眠醒來屬正常，否則排程可能停了）' }
@@ -54,6 +56,7 @@ if ($n) {
     if ($t) { "門檻依機型（$($t.Model)）：CPU $($t.CpuBasis)；顯卡 $($t.GpuBasis)" }
     else { '門檻：預設值（這台的機醫是舊版，還沒依機型調整）' }
     $spec = @(
+        @{ C='CPU_Core';   L='CPU 核心';   U='°C'; W=$null; Low=$false },
         @{ C='CPU_C';      L='CPU 溫度';   U='°C'; W=$cW; Low=$false },
         @{ C='GPU_C';      L='顯卡溫度';   U='°C'; W=$gW; Low=$false },
         @{ C='SSD_C';      L='SSD 溫度';   U='°C'; W=$sW; Low=$false },
@@ -64,7 +67,10 @@ if ($n) {
     )
     foreach ($s in $spec) {
         $v = Vals $s.C
-        if (-not $v.Count) { "{0,-6}  無資料" -f $s.L; continue }
+        if (-not $v.Count) {
+            if ($s.C -eq 'CPU_Core') { 'CPU 核心  無資料（沒裝精準溫度模組；CPU 溫度是主機板溫度區）' } else { "{0,-6}  無資料" -f $s.L }
+            continue
+        }
         $m = $v | Measure-Object -Maximum -Minimum -Average
         $line = "{0,-6}  最高 {1}{4}  平均 {2:N0}{4}  最低 {3}{4}" -f $s.L, [math]::Round($m.Maximum, 1), $m.Average, [math]::Round($m.Minimum, 1), $s.U
         if ($null -ne $s.W) {
@@ -73,6 +79,18 @@ if ($n) {
         }
         $line
     }
+    # 被限速：插電，且（CPU 負載 ≥25% 但效能 % 低於門檻，或主機板回報降頻 <100%）；跟 alert-check.ps1 同一套判斷
+    $tp = if ($t.THROTTLE_PERF) { $t.THROTTLE_PERF } else { 50 }
+    $perfRows = @($rows | Where-Object { (Num $_.CPU_Perf) -ne $null })
+    if ($perfRows.Count) {
+        $thr = @($perfRows | Where-Object {
+            $_.AC -eq '1' -and ((((Num $_.CPU_Load) -ge 25) -and ((Num $_.CPU_Perf) -lt $tp)) -or
+                                (((Num $_.TZ_Limit) -ne $null) -and ((Num $_.TZ_Limit) -lt 100))) })
+        $busy = @($perfRows | Where-Object { (Num $_.CPU_Load) -ge 25 } | ForEach-Object { Num $_.CPU_Perf })
+        $busyAvg = if ($busy.Count) { '{0:N0}%' -f ($busy | Measure-Object -Average).Average } else { '-（CPU 沒忙過）' }
+        "CPU 效能  CPU 忙（負載 ≥25%）時平均 $busyAvg；被限速 $($thr.Count) 分鐘（插電、效能 <$tp% 或主機板降頻）"
+        if ($thr.Count) { '被限速時刻 ' + (($thr | Select-Object -Last 5 | ForEach-Object { "$($_.Time.Substring(5,11)) 負載$($_.CPU_Load)% 效能$($_.CPU_Perf)% 主機板$($_.TZ_Limit)%" }) -join '  ') }
+    } else { 'CPU 效能  無資料（1.0.0 之前的舊版沒有記錄這一欄）' }
     $ssdMax = Num $last.SSD_MaxC
     # Windows 的 TemperatureMax 在 NVMe 上多半是 SSD 內建的警告溫度（固定值），不是歷史最高溫；
     # 數字從第一筆起從沒變過就更可以確定，不要拿它說 SSD「曾經到過」幾度
