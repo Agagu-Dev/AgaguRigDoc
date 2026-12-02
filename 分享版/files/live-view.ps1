@@ -42,7 +42,8 @@ function Get-CpuRaw {
        P = Get-CimInstance Win32_PerfRawData_Counters_ProcessorInformation -Filter "Name='_Total'" }
 }
 $baseMHz = (Get-CimInstance Win32_Processor | Select-Object -First 1).MaxClockSpeed
-$prev = Get-CpuRaw; Start-Sleep -Seconds 1
+. (Join-Path $PSScriptRoot 'top-procs.ps1')
+$prev = Get-CpuRaw; $prevProcs = Get-ProcSnapshot; $sw = [Diagnostics.Stopwatch]::StartNew(); Start-Sleep -Seconds 1
 
 while ($true) {
     $raw = Get-CpuRaw
@@ -78,7 +79,11 @@ while ($true) {
     if ($csv) { $last = (Get-Content $csv.FullName -Tail 1 -Encoding UTF8).Split(','); $ssd = $last[1]; $ssdAt = $last[0] }
     # 精準溫度模組的核心溫度要系統管理員才讀得到，這裡取背景記錄的最後一筆（第 14 欄）
     $coreT = if ($last.Count -ge 14 -and $last[13] -match '^\d+$') { $last[13] } else { $null }
-    $top = Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 5
+    # 誰在吃：跟上一輪的程式清單比 CPU 時間差；同名程序合併（瀏覽器分頁等）
+    $procs = Get-ProcSnapshot
+    $topCpu = Get-TopCpu $prevProcs $procs $sw.Elapsed.TotalSeconds 5
+    $topRam = Get-TopRam $procs 5
+    $prevProcs = $procs; $sw.Restart()
 
     Clear-Host
     Write-Host ((L "  機醫 RigDoc {1} 即時監控   {0:yyyy-MM-dd HH:mm:ss}   （每 2 秒更新）" "  RigDoc {1} live monitor   {0:yyyy-MM-dd HH:mm:ss}   (updates every 2 s)") -f (Get-Date), $ver) -ForegroundColor Cyan
@@ -123,8 +128,11 @@ while ($true) {
         Write-Host ((Pad (L 'SSD溫度' 'SSD temp')) + (L '（尚無記錄，背景排程每分鐘寫一次）' '(no record yet; the background task writes one every minute)')) -ForegroundColor DarkGray
     }
     Write-Host ''
+    Write-Host (L '  最吃 CPU 的程式（佔整顆 CPU）：' '  Top CPU users (share of the whole CPU):') -ForegroundColor Cyan
+    if ($topCpu) { foreach ($e in $topCpu.Split('|')) { $k, $v = $e.Split(':'); Write-Host ("    {0,-28} {1,6}%" -f $k, $v) } }
+    else { Write-Host (L '    （都很閒，沒有程式超過 1%）' '    (all idle, nothing above 1%)') -ForegroundColor DarkGray }
     Write-Host (L '  最吃記憶體的程式：' '  Top memory users:') -ForegroundColor Cyan
-    foreach ($p in $top) { Write-Host ("    {0,-28} {1,6:N0} MB" -f $p.Name, ($p.WorkingSet64 / 1MB)) }
+    foreach ($e in $topRam.Split('|')) { $k, $v = $e.Split(':'); Write-Host ("    {0,-28} {1,6:N0} MB" -f $k, [double]$v) }
     Write-Host ''
     Write-Host (L '  綠＝正常  黃＝偏高  紅＝過高        關閉這個視窗就會結束' '  green = OK  yellow = high  red = too high        close this window to exit') -ForegroundColor DarkGray
 

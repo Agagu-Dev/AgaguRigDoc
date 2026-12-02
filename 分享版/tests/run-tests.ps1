@@ -15,7 +15,7 @@ $ac = [IO.File]::ReadAllText((Join-Path $src 'alert-check.ps1'), [Text.Encoding]
 $ac = $ac -replace 'function Show-Toast\(\[string\]\$title, \[string\]\$body\) \{', 'function Show-Toast([string]$title, [string]$body) { "TOAST: $title"; return'
 $ac = $ac -replace '(?m)^(\s*)\$latest = .*$', '$1$latest = ''9.9.9'''
 Save (Join-Path $tmp 'alert-check.ps1') $ac
-Copy-Item (Join-Path $src 'log-temps.ps1'), (Join-Path $src 'VERSION'), (Join-Path $src 'lang.ps1'), (Join-Path $src 'core-temp.ps1'), (Join-Path $src 'report.ps1'), (Join-Path $src 'gpu-state.ps1') $tmp
+Copy-Item (Join-Path $src 'log-temps.ps1'), (Join-Path $src 'VERSION'), (Join-Path $src 'lang.ps1'), (Join-Path $src 'core-temp.ps1'), (Join-Path $src 'report.ps1'), (Join-Path $src 'gpu-state.ps1'), (Join-Path $src 'top-procs.ps1') $tmp
 $langTxt = Join-Path $tmp 'lang.txt'
 Save $langTxt 'zh'   # 預設用中文跑，英文另外測；不受測試機的 Windows 語言影響
 $summary = Join-Path $src 'claude-skill\rigdoc\summary.ps1'
@@ -34,7 +34,7 @@ function Set-Profile([string]$json) {
     if ($json) { Save $p $json } else { Remove-Item $p -ErrorAction SilentlyContinue }
 }
 function Get-Thr { [IO.File]::ReadAllText((Join-Path $logs 'thresholds.json'), [Text.Encoding]::UTF8) | ConvertFrom-Json }
-$hdr = 'Time,SSD_C,SSD_MaxC,CPU_Load,GPU_C,GPU_Load,GPU_W,AC,Battery,FreeRAM_MB,CPU_C,CPU_Perf,TZ_Limit,CPU_Core,CPU_TjDist,GPU_State'
+$hdr = 'Time,SSD_C,SSD_MaxC,CPU_Load,GPU_C,GPU_Load,GPU_W,AC,Battery,FreeRAM_MB,CPU_C,CPU_Perf,TZ_Limit,CPU_Core,CPU_TjDist,GPU_State,Top_CPU,Top_RAM'
 # 最近幾分鐘的假記錄：$row 是 Time 之後的欄位
 function Set-Rows([string]$row, [int]$count = 6) {
     Get-ChildItem $logs -Filter 'temps-*.csv' | Remove-Item
@@ -95,6 +95,37 @@ try {
     Reset-State; Set-Rows '40,84,20,50,5,,1,100,400,50,150,100'
     $o = Run 'Check'; Check '記憶體剩 400 MB → 報記憶體' ($o -match 'TOAST: 記憶體快用完') ($o -join ' / ')
 
+    Write-Host '== 誰在吃效能 =='
+    $alerts = Join-Path $logs 'alerts.log'
+    Reset-State; Set-Rows '40,84,80,60,5,,1,100,8000,60,22,100,,,igpu,chrome:40|Code:15|MsMpEng:5,chrome:3000|Code:900'
+    $o = Run 'Check'; $al = [IO.File]::ReadAllText($alerts, [Text.Encoding]::UTF8)
+    Check '限速通知點名元凶' ($al -match '當時最吃 CPU：chrome 40%、Code 15%、MsMpEng 5%') $al
+    Reset-State; Set-Rows '40,84,20,50,5,,1,100,400,50,150,100,,,igpu,chrome:5,chrome:3000|Teams:1200|Code:900'
+    $o = Run 'Check'; $al = [IO.File]::ReadAllText($alerts, [Text.Encoding]::UTF8)
+    Check '記憶體通知點名元凶（GB／MB 換算）' ($al -match '當時最吃記憶體：chrome 2\.9 GB、Teams 1\.2 GB、Code 900 MB') $al
+    Reset-State; Set-Rows '40,84,80,60,5,,1,100,8000,60,22,100'
+    $o = Run 'Check'; $al = [IO.File]::ReadAllText($alerts, [Text.Encoding]::UTF8)
+    Check '舊記錄沒有元凶欄 → 通知照常、不出現空白點名' (($al -match 'CPU 被限速') -and -not ($al -match '當時最吃')) $al
+    . (Join-Path $src 'top-procs.ps1')
+    $fakeA = @([pscustomobject]@{ Id = 11; ProcessName = 'chrome'; Cpu = 10.0 },
+               [pscustomobject]@{ Id = 12; ProcessName = 'chrome'; Cpu = 5.0 },
+               [pscustomobject]@{ Id = 0;  ProcessName = 'Idle';   Cpu = 1.0 })
+    $fakeB = @([pscustomobject]@{ Id = 11; ProcessName = 'chrome'; Cpu = 10 + [Environment]::ProcessorCount * 0.2 },
+               [pscustomobject]@{ Id = 12; ProcessName = 'chrome'; Cpu = 5 + [Environment]::ProcessorCount * 0.1 },
+               [pscustomobject]@{ Id = 0;  ProcessName = 'Idle';   Cpu = 999.0 })
+    $tc = Get-TopCpu $fakeA $fakeB 1.0
+    Check '同名程序合併、排除 Idle：chrome 30%' ($tc -eq 'chrome:30') $tc
+    # 真的跑一支吃滿一個核心的程式，確認抓得到（防止又拿到「讀取當下才抓」的 CPU 時間）
+    $burn = Start-Process powershell -ArgumentList '-NoProfile -Command "$e=(Get-Date).AddSeconds(5); while((Get-Date) -lt $e){}"' -PassThru -WindowStyle Hidden
+    Start-Sleep -Milliseconds 1500
+    $pa = Get-ProcSnapshot; $sw = [Diagnostics.Stopwatch]::StartNew(); Start-Sleep 1; $pb = Get-ProcSnapshot; $sw.Stop()
+    $real = Get-TopCpu $pa $pb $sw.Elapsed.TotalSeconds 5; $burn | Wait-Process
+    $exp = [math]::Round(100 / [Environment]::ProcessorCount)
+    $got = if ($real -match 'powershell:(\d+)') { [int]$Matches[1] } else { 0 }
+    Check "實測：吃滿一核心的程式約 $exp%" ($got -ge $exp - 3) $real
+    $tr = Get-TopRam @([pscustomobject]@{ Id = 1; ProcessName = 'a,b|c'; WorkingSet64 = 100MB })
+    Check '程式名稱去掉逗號和分隔符號' ($tr -eq 'abc:100') $tr
+
     Write-Host '== 精準溫度（CPU_Core 欄）=='
     Reset-State; Set-Rows '40,84,80,60,5,,1,100,8000,60,150,100,98,2'
     $o = Run 'Check'; Check '核心離 TjMax 2°C → 報核心過熱' ($o -match 'TOAST: CPU 核心過熱') ($o -join ' / ')
@@ -136,6 +167,7 @@ try {
     Check '新的一筆欄位數跟標題一致' (($lines[-1].Split(',')).Count -eq ($hdr.Split(',')).Count) $lines[-1]
     $r = $lines[-1].Split(',')
     Check '新的一筆有 CPU 負載和 CPU 效能' (($r[3] -match '^\d+$') -and ($r[11] -match '^\d+$')) $lines[-1]
+    Check '新的一筆有最吃記憶體的程式' ($r[17] -match '^[^|:]+:\d+(\|[^|:]+:\d+){0,2}$') $lines[-1]
     $expState = if (Test-Path 'C:\Windows\System32\nvidia-smi.exe') { '^(on|sleep|battery)$' } else { '^igpu$' }
     Check '新的一筆有記顯卡狀態 GPU_State' ($r[15] -match $expState) $lines[-1]
     . (Join-Path $src 'gpu-state.ps1')
@@ -151,16 +183,21 @@ try {
     Check '摘要印出門檻依據' (($s -match '門檻依機型') -as [bool]) ($s -join ' / ')
     Set-Rows '40,84,30,,,,1,100,8000,50,150,100,,,sleep' 3
     $s = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $summary -LogDir $logs -Hours 2 -NoLive 2>&1 | ForEach-Object { "$_" })
+    Copy-Item (Join-Path $src 'top-procs.ps1') $tmp -Force
+    Set-Rows '40,84,80,60,5,,1,100,8000,60,150,100,,,igpu,chrome:40|Code:15,chrome:3000' 5
+    $s2 = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $summary -LogDir $logs -Hours 2 -NoLive 2>&1 | ForEach-Object { "$_" })
+    Check '摘要列出 CPU 忙時的元凶' (($s2 -match '忙（≥50%）的 5 分鐘：chrome 平均 40%（上榜 5 次）') -as [bool]) ($s2 -join ' / ')
     Check '摘要說明獨顯休眠沒查' (($s -match '休眠沒查 3 筆') -as [bool]) ($s -join ' / ')
 
     Write-Host '== 歷史圖表 =='
-    Set-Rows '40,84,80,60,5,,1,100,8000,60,22,100,75,25' 30
+    Set-Rows '40,84,80,60,5,,1,100,8000,60,22,100,75,25,igpu,chrome:40|Code:15,chrome:3000' 30
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $tmp 'report.ps1') -NoOpen 2>&1 | Out-Null
     $html = Join-Path $logs 'report.html'
     Check '產生 report.html' (Test-Path $html)
     if (Test-Path $html) {
         $h = [IO.File]::ReadAllText($html, [Text.Encoding]::UTF8)
         Check '圖表帶資料與核心溫度欄' (($h -match '"CPU_Core"') -and ($h -match '"CPU_Perf"')) ($h.Substring(0, [math]::Min(300, $h.Length)))
+        Check '圖表帶元凶資料' ($h -match '"Top_CPU":\["chrome:40\|Code:15"') ''
         Check '圖表不依賴外部 CDN' (-not ($h -match '<script[^>]+src=')) ''
     }
 } finally {

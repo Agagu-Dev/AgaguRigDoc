@@ -7,6 +7,7 @@ param([ValidateSet('Check','Daily')][string]$Mode = 'Check', [switch]$Test)
 
 $ErrorActionPreference = 'SilentlyContinue'
 . (Join-Path $PSScriptRoot 'lang.ps1')
+. (Join-Path $PSScriptRoot 'top-procs.ps1')
 $root    = $PSScriptRoot
 $logDir  = Join-Path $root 'logs'
 $alerts  = Join-Path $logDir 'alerts.log'
@@ -133,6 +134,15 @@ function Test-Throttled($r) {
      ($tz -ne $null -and $tz -lt 100))
 }
 
+# 通知加上「當時是誰在吃」：從出問題的那幾筆記錄的 Top_CPU／Top_RAM 算前三名，放在內文最前面
+function Add-Who($issue, $rs, [string]$col) {
+    $w = Format-Culprits (Get-Culprits $rs $col) $col (L '、' ', ')
+    if (-not $w) { return }   # 1.0.2 之前的舊記錄沒有這欄
+    $t = if ($col -eq 'Top_RAM') { L "當時最吃記憶體：$w" "Top memory users at the time: $w" } else { L "當時最吃 CPU：$w" "Top CPU users at the time: $w" }
+    $issue.Body   = $t + (L '。' '. ') + $issue.Body
+    $issue.Detail = $t + (L '。' '. ') + $issue.Detail
+}
+
 # 回傳 @(@{Key; Title; Body; Detail}, ...)
 function Find-Issues($rows, [bool]$checkGap) {
     $issues = @()
@@ -168,6 +178,7 @@ function Find-Issues($rows, [bool]$checkGap) {
                 Body=(L 'CPU 核心已接近降頻溫度。切到「平衡/靜音」模式，並讓進風口保持通風。' 'The CPU cores are close to their throttling temperature. Switch to Balanced/Quiet mode and keep the air intakes clear.')
                 Detail=(L '解法：1) 改用「平衡」效能模式或降低 CPU 功耗上限 2) 筆電放硬桌面、墊高後方或用散熱墊 3) 沒在跑重度工作也常這麼燙，可能是灰塵堵住或散熱膏老化，建議清灰／換散熱膏' `
                           'Fixes: 1) use the Balanced power mode or lower the CPU power limit 2) use the laptop on a hard surface, raise the back or use a cooling pad 3) if it is this hot even when idle, dust or old thermal paste is likely: clean it / repaste') }
+            Add-Who $issues[-1] $hotCore 'Top_CPU'
         }
         $cpuT = @()   # 已用核心溫度判斷，主機板溫度區不再重複報
     }
@@ -178,6 +189,7 @@ function Find-Issues($rows, [bool]$checkGap) {
             Body=(L 'CPU 已達這台電腦的降頻溫度。切到「平衡/靜音」模式，並讓進風口保持通風。' 'The CPU reached this machine''s throttling temperature. Switch to Balanced/Quiet mode and keep the air intakes clear.')
             Detail=(L '解法：1) 改用「平衡」效能模式或降低 CPU 功耗上限 2) 筆電放硬桌面、墊高後方或用散熱墊 3) 沒在跑重度工作也常這麼燙，可能是灰塵堵住或散熱膏老化，建議清灰／換散熱膏' `
                       'Fixes: 1) use the Balanced power mode or lower the CPU power limit 2) use the laptop on a hard surface, raise the back or use a cooling pad 3) if it is this hot even when idle, dust or old thermal paste is likely: clean it / repaste') }
+        Add-Who $issues[-1] @($rows | Where-Object { (Num $_.CPU_C) -ge $CPU_WARN }) 'Top_CPU'
     }
 
     $gpuMax = ($gpu | Measure-Object -Maximum).Maximum
@@ -194,6 +206,7 @@ function Find-Issues($rows, [bool]$checkGap) {
             Body=(L '系統會變慢並大量寫入分頁檔。可關閉不用的程式或瀏覽器分頁。' 'Windows slows down and swaps to disk. Close programs or browser tabs you are not using.')
             Detail=(L '解法：1) 關閉不用的程式與瀏覽器分頁（工作管理員 → 記憶體欄排序找出元兇）2) 經常發生的話，考慮加裝記憶體' `
                       'Fixes: 1) close unused programs and browser tabs (Task Manager → sort by Memory to find the culprit) 2) if it happens often, consider adding RAM') }
+        Add-Who $issues[-1] @($rows | Where-Object { $v = Num $_.FreeRAM_MB; $v -ne $null -and $v -lt $RAM_LOW }) 'Top_RAM'
     }
 
     # 被限速：不看溫度，直接看結果（CPU 在忙卻跑不快，或主機板回報正在降頻）。
@@ -210,6 +223,7 @@ function Find-Issues($rows, [bool]$checkGap) {
             Body=(L 'CPU 在忙卻跑不快，電腦會明顯變慢。先確認沒有蓋上螢幕、通風口沒被擋住。' 'The CPU is busy but running slow, so the PC will feel sluggish. Check the lid is open and the vents are not blocked.')
             Detail=(L 'CPU 效能 % = 實際速度 ÷ 基礎時脈，正常約 100～175%；被限速時常卡在 20～25%。常見原因與解法：1) 過熱：墊高筆電、清灰、改「平衡」模式 2) 顯卡長時間滿載搶走散熱與功耗額度：遊戲限 FPS 3) 蓋上螢幕或螢幕逾時熄掉（新式待命）4) 電源模式是「最佳電池效能」或變壓器瓦數不足 5) 可以打開「工作管理員 → 效能 → CPU」看「速度」對照，被限速時約只剩 0.5 GHz' `
                       'CPU performance % = actual speed ÷ base clock; normally about 100–175%, often stuck at 20–25% when throttled. Common causes and fixes: 1) overheating: raise the laptop, clean the dust, use Balanced mode 2) the GPU at full load for a long time takes the cooling and power budget: cap the FPS in games 3) the lid closed or the screen timed out (Modern Standby) 4) power mode set to "Best power efficiency", or an underpowered charger 5) compare with Task Manager → Performance → CPU → Speed: about 0.5 GHz when throttled') }
+        Add-Who $issues[-1] $thr 'Top_CPU'
     }
 
     if ($checkGap) {
@@ -269,6 +283,10 @@ if ($Mode -eq 'Daily') {
     $hasPerf = @($rows | Where-Object { (Num $_.CPU_Perf) -ne $null }).Count
     $throttleLine = if ($hasPerf) { L "被限速 $throttled 分鐘" "throttled $throttled min" } else { L '被限速：-（舊版記錄沒有 CPU 效能欄）' 'throttled: - (older records have no CPU performance column)' }
     $issues = Find-Issues $rows $false
+    # 今天最吃 CPU（只看 CPU 在忙 ≥50% 的時段，閒置時誰排第一沒意義）、最吃記憶體（整天平均）
+    $busyRows = @($rows | Where-Object { (Num $_.CPU_Load) -ge 50 })
+    $whoCpu = Format-Culprits (Get-Culprits $busyRows 'Top_CPU') 'Top_CPU' (L '、' ', ')
+    $whoRam = Format-Culprits (Get-Culprits $rows 'Top_RAM') 'Top_RAM' (L '、' ', ')
     $status = if ($issues.Count) { ($issues | ForEach-Object { $_.Title }) -join (L '；' '; ') } else { L '正常 ✅' 'OK ✅' }
 
     $lines = @(
@@ -281,6 +299,8 @@ if ($Mode -eq 'Daily') {
         $(if ($cc.Max -ne '-') { L "CPU 核心（精準）：最高 $($cc.Max)°C／平均 $($cc.Avg)°C" "CPU cores (precise): max $($cc.Max)°C / avg $($cc.Avg)°C" })
         (L "CPU 負載：平均 $($c.Avg)%／最高 $($c.Max)%；$throttleLine" "CPU load: avg $($c.Avg)% / max $($c.Max)%; $throttleLine")
         (L "可用記憶體：最低 $($r.Min) MB／平均 $($r.Avg) MB；<$RAM_LOW MB 共 $ramLow 分鐘" "Free memory: min $($r.Min) MB / avg $($r.Avg) MB; <$RAM_LOW MB for $ramLow min")
+        $(if ($busyRows.Count -and $whoCpu) { L "CPU 忙（≥50%）的 $($busyRows.Count) 分鐘裡最吃 CPU：$whoCpu" "Top CPU users during the $($busyRows.Count) busy minutes (≥50%): $whoCpu" })
+        $(if ($whoRam) { L "平均最吃記憶體：$whoRam" "Top memory users on average: $whoRam" })
         (L "狀態：$status" "Status: $status")
     ) + @($issues | ForEach-Object { '  → ' + $_.Detail }) + @('')
     $lines | Out-File $daily -Append -Encoding utf8

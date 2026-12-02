@@ -27,6 +27,10 @@ RigDoc\lang.txt containing en or zh.
   - Throttling: on AC power, the CPU is busy but runs below half its base clock, or the firmware
     reports it is slowing the CPU, for 5 minutes in total. This catches slowdowns even on PCs whose
     temperature readings are inaccurate.
+- Who is using it: the top 3 CPU and memory users are logged every minute (processes with the same
+  name are combined, e.g. all chrome tabs). Notifications say "Top CPU users at the time: chrome 35%...";
+  hover over the CPU or memory chart in the history page to see who it was at that minute; the live
+  window lists the current top 5.
 - Daily report: written to logs\daily-report.txt at 22:00; notifies only when something is wrong
 - Update notice: checks GitHub once a day and notifies you of a new version (never downloads or installs anything)
 - Records older than 6 months are deleted automatically
@@ -62,8 +66,9 @@ history chart get a "CPU core (precise)" line.
 - The only network access is reading the version file (VERSION) on GitHub once a day; no data
   about your PC is sent. To turn it off, open RigDoc\alert-check.ps1 in Notepad and change
   $UPDATE_CHECK = $true to $false. (Adding the precise module downloads its files from GitHub once; nothing is uploaded.)
-- Recorded: temperatures, load, free memory, power state, hardware model names. Not recorded:
-  your files, websites or accounts. (The live window shows the top memory users but does not save them.)
+- Recorded: temperatures, load, free memory, power state, hardware model names, and the names of the
+  top 3 CPU and memory users each minute (e.g. chrome, Teams). Not recorded: window titles, your files,
+  websites or accounts. Before sending your records to someone, note they will see which programs you used.
 
 [Uninstall]
 Double-click "Uninstall.bat" -> click "Yes". Records are kept; delete the RigDoc folder if you do not need them.

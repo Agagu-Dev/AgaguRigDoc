@@ -26,6 +26,11 @@ foreach ($c in $cols) {
     $vals = foreach ($r in $rows) { $v = $r.$c; if ($v -match '^-?\d+(\.\d+)?$') { $v } else { 'null' } }
     $parts += '"' + $c + '":[' + (@($vals) -join ',') + ']'
 }
+# 誰在吃效能（文字欄）：'chrome:35|Code:12'；記錄器已去掉引號、反斜線、角括號，這裡再保險過濾一次
+foreach ($c in 'Top_CPU', 'Top_RAM') {
+    $vals = foreach ($r in $rows) { $v = "$($r.$c)" -replace '[^\w .\-+()\[\]#&|:]', ''; if ($v) { '"' + $v + '"' } else { 'null' } }
+    $parts += '"' + $c + '":[' + (@($vals) -join ',') + ']'
+}
 $dataJson = '{' + ($parts -join ',') + '}'
 $thrFile = Join-Path $logDir 'thresholds.json'
 $thr = if (Test-Path $thrFile) { Get-Content $thrFile -Raw -Encoding UTF8 | ConvertFrom-Json }
@@ -230,6 +235,11 @@ function chart(title, note, series, opts) {
     const parts = [fmtTime(D.t[best])];
     series.forEach(s => { let v = D[s.col][best]; if (v !== null && s.scale) v = v * s.scale; parts.push(s.label + ': ' + (v === null ? '-' : (Math.round(v * 10) / 10) + (opts.unit || ''))); });
     if (throttled(best)) parts.push(T('⚠ 被限速', '⚠ throttled'));
+    if (opts.top && D[opts.top][best]) {   // 那一分鐘最吃 CPU／記憶體的前三名
+      parts.push(opts.top === 'Top_RAM' ? T('最吃記憶體：', 'Top memory:') : T('最吃 CPU：', 'Top CPU:'));
+      D[opts.top][best].split('|').forEach(e => { const k = e.lastIndexOf(':'); const v = +e.slice(k + 1);
+        parts.push('  ' + e.slice(0, k) + '  ' + (opts.top === 'Top_RAM' ? (v >= 1024 ? (v / 1024).toFixed(1) + ' GB' : v + ' MB') : v + '%')); });
+    }
     tip.innerHTML = ''; parts.forEach((p, k) => { if (k) tip.appendChild(document.createElement('br')); tip.append(p); });
     tip.style.display = 'block';
     const tx = Math.min(mx + 12, geo.W - tip.offsetWidth - 4); tip.style.left = Math.max(0, tx) + 'px'; tip.style.top = '6px';
@@ -259,12 +269,12 @@ function render() {
                            : T('CPU 溫度是主機板溫度區，不是核心溫度。', 'CPU temp comes from the firmware thermal zone, not the core sensor.'),
         tempSeries, { min: 20, max: 110, unit: '°', lines });
   chart(T('CPU 負載與效能', 'CPU load and performance'),
-        T('效能 % = 實際速度 ÷ 基礎時脈。CPU 在忙、效能卻很低＝被限速（淡紅底）。', 'Performance % = actual speed ÷ base clock. Busy but low performance = throttled (red shading).'),
+        T('效能 % = 實際速度 ÷ 基礎時脈。CPU 在忙、效能卻很低＝被限速（淡紅底）。滑鼠移上去可看那一分鐘最吃 CPU 的程式。', 'Performance % = actual speed ÷ base clock. Busy but low performance = throttled (red shading). Hover to see the top CPU users at that minute.'),
         [{ col: 'CPU_Load', label: T('負載', 'Load'), color: '--load' }, { col: 'CPU_Perf', label: T('效能', 'Performance'), color: '--perf' }],
-        { min: 0, max: 200, unit: '%', shadeThrottle: true, lines: [] });
-  chart(T('可用記憶體', 'Free memory'), T('越低越吃緊；長時間低於警戒線才需要加記憶體。', 'Lower means tighter; only consider more RAM if it stays below the line for long.'),
+        { min: 0, max: 200, unit: '%', shadeThrottle: true, lines: [], top: 'Top_CPU' });
+  chart(T('可用記憶體', 'Free memory'), T('越低越吃緊；長時間低於警戒線才需要加記憶體。滑鼠移上去可看那一分鐘最吃記憶體的程式。', 'Lower means tighter; only consider more RAM if it stays below the line for long. Hover to see the top memory users at that minute.'),
         [{ col: 'FreeRAM_MB', label: T('可用', 'Free'), color: '--ram', scale: 1 / 1024 }],
-        { min: 0, max: Math.max(1, Math.ceil(M.totalRamMB / 1024)), unit: 'G', lines: [{ v: M.ramLow / 1024, label: T('警戒線 ', 'Limit ') + M.ramLow + ' MB' }] });
+        { min: 0, max: Math.max(1, Math.ceil(M.totalRamMB / 1024)), unit: 'G', lines: [{ v: M.ramLow / 1024, label: T('警戒線 ', 'Limit ') + M.ramLow + ' MB' }], top: 'Top_RAM' });
 }
 render();
 </script>
