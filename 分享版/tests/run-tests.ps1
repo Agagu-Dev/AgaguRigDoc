@@ -15,7 +15,7 @@ $ac = [IO.File]::ReadAllText((Join-Path $src 'alert-check.ps1'), [Text.Encoding]
 $ac = $ac -replace 'function Show-Toast\(\[string\]\$title, \[string\]\$body\) \{', 'function Show-Toast([string]$title, [string]$body) { "TOAST: $title"; return'
 $ac = $ac -replace '(?m)^(\s*)\$latest = .*$', '$1$latest = ''9.9.9'''
 Save (Join-Path $tmp 'alert-check.ps1') $ac
-Copy-Item (Join-Path $src 'log-temps.ps1'), (Join-Path $src 'VERSION'), (Join-Path $src 'lang.ps1'), (Join-Path $src 'core-temp.ps1'), (Join-Path $src 'report.ps1') $tmp
+Copy-Item (Join-Path $src 'log-temps.ps1'), (Join-Path $src 'VERSION'), (Join-Path $src 'lang.ps1'), (Join-Path $src 'core-temp.ps1'), (Join-Path $src 'report.ps1'), (Join-Path $src 'gpu-state.ps1') $tmp
 $langTxt = Join-Path $tmp 'lang.txt'
 Save $langTxt 'zh'   # 預設用中文跑，英文另外測；不受測試機的 Windows 語言影響
 $summary = Join-Path $src 'claude-skill\rigdoc\summary.ps1'
@@ -34,7 +34,7 @@ function Set-Profile([string]$json) {
     if ($json) { Save $p $json } else { Remove-Item $p -ErrorAction SilentlyContinue }
 }
 function Get-Thr { [IO.File]::ReadAllText((Join-Path $logs 'thresholds.json'), [Text.Encoding]::UTF8) | ConvertFrom-Json }
-$hdr = 'Time,SSD_C,SSD_MaxC,CPU_Load,GPU_C,GPU_Load,GPU_W,AC,Battery,FreeRAM_MB,CPU_C,CPU_Perf,TZ_Limit,CPU_Core,CPU_TjDist'
+$hdr = 'Time,SSD_C,SSD_MaxC,CPU_Load,GPU_C,GPU_Load,GPU_W,AC,Battery,FreeRAM_MB,CPU_C,CPU_Perf,TZ_Limit,CPU_Core,CPU_TjDist,GPU_State'
 # 最近幾分鐘的假記錄：$row 是 Time 之後的欄位
 function Set-Rows([string]$row, [int]$count = 6) {
     Get-ChildItem $logs -Filter 'temps-*.csv' | Remove-Item
@@ -136,6 +136,10 @@ try {
     Check '新的一筆欄位數跟標題一致' (($lines[-1].Split(',')).Count -eq ($hdr.Split(',')).Count) $lines[-1]
     $r = $lines[-1].Split(',')
     Check '新的一筆有 CPU 負載和 CPU 效能' (($r[3] -match '^\d+$') -and ($r[11] -match '^\d+$')) $lines[-1]
+    $expState = if (Test-Path 'C:\Windows\System32\nvidia-smi.exe') { '^(on|sleep|battery)$' } else { '^igpu$' }
+    Check '新的一筆有記顯卡狀態 GPU_State' ($r[15] -match $expState) $lines[-1]
+    . (Join-Path $src 'gpu-state.ps1')
+    Check '獨顯電源狀態判斷：沒有 NVIDIA 回空字串' ((Get-NvidiaPower @()) -eq '') ''
     Check '機型檔有寫出' (Test-Path (Join-Path $logs 'machine-profile.json'))
     Check '沒有殘留 .tmp 檔' (-not (Get-ChildItem $logs -Filter '*.tmp'))
 
@@ -145,6 +149,9 @@ try {
     Check '摘要印出版本' (($s -match '機醫版本：\d') -as [bool]) (($s | Select-Object -First 5) -join ' / ')
     Check '摘要印出 CPU 效能統計' (($s -match '^CPU 效能') -as [bool]) ($s -join ' / ')
     Check '摘要印出門檻依據' (($s -match '門檻依機型') -as [bool]) ($s -join ' / ')
+    Set-Rows '40,84,30,,,,1,100,8000,50,150,100,,,sleep' 3
+    $s = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $summary -LogDir $logs -Hours 2 -NoLive 2>&1 | ForEach-Object { "$_" })
+    Check '摘要說明獨顯休眠沒查' (($s -match '休眠沒查 3 筆') -as [bool]) ($s -join ' / ')
 
     Write-Host '== 歷史圖表 =='
     Set-Rows '40,84,80,60,5,,1,100,8000,60,22,100,75,25' 30

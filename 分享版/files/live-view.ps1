@@ -6,6 +6,8 @@ $ver = "$(Get-Content (Join-Path $PSScriptRoot 'VERSION') -TotalCount 1 -Encodin
 $Host.UI.RawUI.WindowTitle = L "機醫 RigDoc $ver 即時監控（關閉視窗即結束）" "RigDoc $ver live monitor (close the window to exit)"
 $smi    = 'C:\Windows\System32\nvidia-smi.exe'
 $hasNv  = Test-Path $smi
+# 獨顯休眠時不呼叫 nvidia-smi（每 2 秒叫一次它就一直醒著、耗電），見 gpu-state.ps1
+$nvIds  = if ($hasNv) { . (Join-Path $PSScriptRoot 'gpu-state.ps1'); Get-NvidiaIds } else { @() }
 $gpuName = (Get-CimInstance Win32_VideoController | Select-Object -First 1).Name
 $logDir = Join-Path $PSScriptRoot 'logs'
 # 顏色門檻跟通知一致：讀 alert-check.ps1 依機型算好的 thresholds.json；沒有就用預設值
@@ -65,7 +67,8 @@ while ($true) {
     # 主機板降頻程度：100＝沒限制，低於 100＝正在因溫度壓低 CPU 速度
     $tzLimit = ($tzs | Where-Object { $_.PercentPassiveLimit -gt 0 } | Measure-Object PercentPassiveLimit -Minimum).Minimum
     $gpu  = $null
-    if ($hasNv) {
+    $nvSleep = $nvIds.Count -and (Get-NvidiaPower $nvIds) -eq 'sleep'
+    if ($hasNv -and -not $nvSleep) {
         $g = & $smi --query-gpu=name,temperature.gpu,utilization.gpu,memory.used,memory.total,power.draw --format=csv,noheader,nounits
         if ($g) { $gpu = @($g)[0].Split(',') | ForEach-Object { $_.Trim() } }
     }
@@ -105,7 +108,10 @@ while ($true) {
         Line (L '顯卡' 'GPU')          ([double]$gpu[2]) ("{0,3}%   {1}" -f $gpu[2], $gpu[0]) 80 95
         Line (L '顯卡溫度' 'GPU temp') ([double]$gpu[1]) ((L "{0} °C   顯示記憶體 {1}/{2} MB   {3} W" "{0} °C   VRAM {1}/{2} MB   {3} W") -f $gpu[1], $gpu[3], $gpu[4], $gpu[5]) ($gpuW - 7) $gpuW
     } else {
-        # 非 NVIDIA（例：Intel Arc 內顯）：負載取 3D 引擎；溫度跟 CPU 同一顆晶片，已在上面「CPU溫度」顯示
+        if ($nvSleep) {
+            Write-Host ((Pad (L '獨顯' 'dGPU')) + (L '休眠中（沒有程式在用；不去叫醒它，免得耗電）' 'sleeping (nothing is using it; not waking it up to save power)')) -ForegroundColor DarkGray
+        }
+        # 內顯（Intel Arc 等，或獨顯休眠時正在用的內顯）：負載取 3D 引擎；溫度跟 CPU 同一顆晶片，已在上面「CPU溫度」顯示
         $gU = (Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine |
                Where-Object Name -like '*engtype_3D' | Measure-Object UtilizationPercentage -Sum).Sum
         $gU = [math]::Min(100, [int]$gU)

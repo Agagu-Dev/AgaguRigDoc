@@ -35,6 +35,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<這個 skill 的資料夾>
 | GPU_C / GPU_Load / GPU_W | 顯卡溫度、負載 %、功耗 W（NVIDIA）。非 NVIDIA 電腦：GPU_C 是晶片溫度、GPU_W 空白 |
 | AC / Battery | 1＝插電、0＝用電池；電量 % |
 | FreeRAM_MB | 可用記憶體 MB |
+| GPU_State | 這一筆顯卡有沒有查（1.0.1 起）：`on`＝NVIDIA 醒著有查、`sleep`＝獨顯休眠沒查、`battery`＝用電池沒查、`igpu`＝沒有 NVIDIA。為了不把休眠的獨顯叫醒（會耗電），sleep／battery 時 GPU 三欄刻意留空 |
 | CPU_Core / CPU_TjDist | **精準溫度模組**（可選，`RigDoc\lhm` 存在才有）：CPU 核心真實溫度、離降頻點（TjMax）幾度。有值時以它判斷 CPU 過熱，CPU_C 只當參考；AMD 等讀不到 TjMax 時 CPU_TjDist 空白 |
 
 同資料夾還有：`alerts.log`（跳過的通知與完整解法）、`daily-report.txt`（每天 22:00 的統計）。
@@ -52,7 +53,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<這個 skill 的資料夾>
 **SSD_MaxC 不是歷史最高溫**：Windows 的 TemperatureMax 在 NVMe 上多半是 SSD 內建的警告溫度，從第一筆起就固定不變。不要說 SSD「曾經到過」這個溫度。
 
 容易誤判的地方：
-- **空白欄位不是故障**：用電池時（AC=0）刻意不讀 NVIDIA 顯卡，避免喚醒獨顯耗電；SSD_C 空白通常是讀取權限問題；CPU_C 空白代表這台電腦沒提供溫度區；2026-11-30 之前的舊記錄沒有 CPU_C
+- **空白欄位不是故障**：用電池時、或插電但獨顯在休眠時，刻意不讀 NVIDIA 顯卡，避免喚醒獨顯耗電（看 GPU_State 是 battery／sleep）；即時摘要說「獨顯休眠中」也是同一個原因；SSD_C 空白通常是讀取權限問題；CPU_C 空白代表這台電腦沒提供溫度區；2026-11-30 之前的舊記錄沒有 CPU_C
 - **筆電 CPU 與顯卡共用散熱**：顯卡滿載時，CPU 負載低但 CPU_C 也很高是正常的，要一起看
 - **記錄斷掉**：最後一筆超過 20 分鐘，先確認是不是剛開機或剛從睡眠醒來；不是的話才是排程停了，請使用者重新執行安裝.bat
 - **CPU 效能 %**（摘要的即時快照）= 實際速度 ÷ 基礎時脈，跟工作管理員的「速度」同一個來源，加速時會超過 100%（正常負載下約 150～175%）

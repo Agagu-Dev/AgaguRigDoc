@@ -95,6 +95,12 @@ if ($n) {
     # Windows 的 TemperatureMax 在 NVMe 上多半是 SSD 內建的警告溫度（固定值），不是歷史最高溫；
     # 數字從第一筆起從沒變過就更可以確定，不要拿它說 SSD「曾經到過」幾度
     if ($ssdMax) { "SSD 回報的 TemperatureMax：$ssdMax°C（多半是 SSD 內建的警告溫度，不是曾經到過的溫度）" }
+    # GPU_State：on 有查、sleep 獨顯休眠沒查、battery 用電池沒查、igpu 內顯；顯卡欄空白時用它解釋原因
+    $gs = @($rows | Where-Object { $_.GPU_State -in 'on', 'sleep', 'battery' } | Group-Object GPU_State)
+    if ($gs.Count) {
+        $n = @{}; foreach ($g in $gs) { $n[$g.Name] = $g.Count }
+        "NVIDIA 獨顯  醒著有記錄 $([int]$n.on) 筆；休眠沒查 $([int]$n.sleep) 筆；用電池沒查 $([int]$n.battery) 筆（沒查的那幾分鐘顯卡欄空白，不是故障）"
+    }
 
     ''
     '-- 最熱／最吃緊的時刻 --'
@@ -165,7 +171,11 @@ if (-not $NoLive) {
     "CPU 效能 $perfTxt"
     "記憶體：可用 {0:N0} MB / 共 {1:N1} GB" -f ($os.FreePhysicalMemory / 1KB), ($os.TotalVisibleMemorySize / 1MB)
     $smi = 'C:\Windows\System32\nvidia-smi.exe'
-    if (Test-Path $smi) {
+    # 獨顯休眠時不呼叫 nvidia-smi（會把它叫醒）；判斷函式在安裝資料夾的 gpu-state.ps1
+    $gs = Join-Path (Split-Path $LogDir) 'gpu-state.ps1'
+    $nvSleep = (Test-Path $smi) -and (Test-Path $gs) -and $(. $gs; (Get-NvidiaPower (Get-NvidiaIds)) -eq 'sleep')
+    if ($nvSleep) { '顯卡：NVIDIA 獨顯休眠中（沒有程式在用），為了不喚醒它沒有即時讀取' }
+    elseif (Test-Path $smi) {
         $g = @(& $smi --query-gpu=name,temperature.gpu,utilization.gpu,power.draw,memory.used,memory.total --format=csv,noheader,nounits)[0]
         if ($g) { $p = $g.Split(',') | ForEach-Object { $_.Trim() }; "顯卡：$($p[0])  $($p[1])°C  負載 $($p[2])%  $($p[3])W  顯示記憶體 $($p[4])/$($p[5]) MB" }
     }
