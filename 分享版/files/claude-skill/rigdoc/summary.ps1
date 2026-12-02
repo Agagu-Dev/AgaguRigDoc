@@ -109,7 +109,24 @@ if ($n) {
         if ($top) { "{0,-6} " -f $c + (($top | ForEach-Object { "$($_.Time.Substring(5,11)) $($_.$c)°C(CPU負載$($_.CPU_Load)% 顯卡$($_.GPU_Load)%)" }) -join '  ') }
     }
     $low = $rows | Where-Object { (Num $_.FreeRAM_MB) -ne $null } | Sort-Object { Num $_.FreeRAM_MB } | Select-Object -First 3
-    if ($low) { 'RAM 最少 ' + (($low | ForEach-Object { "$($_.Time.Substring(5,11)) 剩$($_.FreeRAM_MB)MB" }) -join '  ') }
+    if ($low) { 'RAM 最少 ' + (($low | ForEach-Object { "$($_.Time.Substring(5,11)) 剩$($_.FreeRAM_MB)MB" + $(if ($_.Top_RAM) { "（$($_.Top_RAM -replace '\|', ' ' -replace ':(\d+)', ' ${1}MB')）" }) }) -join '  ') }
+
+    # 誰在吃效能：Top_CPU（佔整顆 CPU 的 %）、Top_RAM（MB），每分鐘前三名；1.0.2 之前的記錄沒有
+    $tpFile = Join-Path (Split-Path $LogDir) 'top-procs.ps1'
+    if ((Test-Path $tpFile) -and @($rows | Where-Object { $_.Top_CPU -or $_.Top_RAM }).Count) {
+        . $tpFile
+        ''
+        '-- 誰在吃效能（同名程序合併；百分比是佔整顆 CPU）--'
+        $busy = @($rows | Where-Object { (Num $_.CPU_Load) -ge 50 -and $_.Top_RAM })
+        if ($busy.Count) {
+            "CPU 忙（≥50%）的 $($busy.Count) 分鐘：" + ((Get-Culprits $busy 'Top_CPU' 5 | ForEach-Object { '{0} 平均 {1:N0}%（上榜 {2} 次）' -f $_.Name, $_.Avg, $_.Count }) -join '、')
+        } else { 'CPU 這段時間沒有忙過（都 <50%）' }
+        "整段時間平均：CPU " + (Format-Culprits (Get-Culprits $rows 'Top_CPU' 5) 'Top_CPU') + "；記憶體 " + (Format-Culprits (Get-Culprits $rows 'Top_RAM' 5) 'Top_RAM')
+        $thrRows = @($rows | Where-Object { $_.AC -eq '1' -and (((Num $_.CPU_Load) -ge 25 -and (Num $_.CPU_Perf) -ne $null -and (Num $_.CPU_Perf) -lt $tp) -or ((Num $_.TZ_Limit) -ne $null -and (Num $_.TZ_Limit) -lt 100)) })
+        if ($thrRows.Count) { "被限速的 $($thrRows.Count) 分鐘：" + (Format-Culprits (Get-Culprits $thrRows 'Top_CPU') 'Top_CPU') }
+        $hi = $rows | Where-Object { $_.Top_CPU } | Sort-Object { Num $_.CPU_Load } -Descending | Select-Object -First 3
+        if ($hi) { 'CPU 負載最高時刻 ' + (($hi | ForEach-Object { "$($_.Time.Substring(5,11)) 負載$($_.CPU_Load)%（$($_.Top_CPU -replace '\|', ' ' -replace ':(\d+)', ' ${1}%')）" }) -join '  ') }
+    }
 
     if ($Hours -le 72) {
         ''

@@ -15,7 +15,13 @@ function Get-CpuRaw {
     @{ T = Get-CimInstance Win32_PerfRawData_PerfOS_Processor -Filter "Name='_Total'"
        P = Get-CimInstance Win32_PerfRawData_Counters_ProcessorInformation -Filter "Name='_Total'" }
 }
+# 同一秒也抓兩次程式清單，算「誰在吃 CPU」（見 top-procs.ps1）
+. (Join-Path $PSScriptRoot 'top-procs.ps1')
+$pa = Get-ProcSnapshot; $sw = [Diagnostics.Stopwatch]::StartNew()
 $ra = Get-CpuRaw; Start-Sleep -Seconds 1; $rb = Get-CpuRaw
+$pb = Get-ProcSnapshot; $sw.Stop()
+$topCpu = Get-TopCpu $pa $pb $sw.Elapsed.TotalSeconds
+$topRam = Get-TopRam $pb
 $cpu = ''; $cpuPerf = ''
 $dt = $rb.T.Timestamp_Sys100NS - $ra.T.Timestamp_Sys100NS
 if ($dt -gt 0) { $cpu = [math]::Max(0, [math]::Round(100 * (1 - ($rb.T.PercentProcessorTime - $ra.T.PercentProcessorTime) / $dt))) }
@@ -122,7 +128,7 @@ if (Test-Path (Join-Path $PSScriptRoot 'lhm\LibreHardwareMonitorLib.dll')) {
 }
 
 # 新欄位一律加在最後面，舊資料少的欄位讀起來就是空白
-$hdr = 'Time,SSD_C,SSD_MaxC,CPU_Load,GPU_C,GPU_Load,GPU_W,AC,Battery,FreeRAM_MB,CPU_C,CPU_Perf,TZ_Limit,CPU_Core,CPU_TjDist,GPU_State'
+$hdr = 'Time,SSD_C,SSD_MaxC,CPU_Load,GPU_C,GPU_Load,GPU_W,AC,Battery,FreeRAM_MB,CPU_C,CPU_Perf,TZ_Limit,CPU_Core,CPU_TjDist,GPU_State,Top_CPU,Top_RAM'
 if (-not (Test-Path $file)) {
     $hdr | Out-File $file -Encoding utf8
 } elseif ((Get-Content $file -TotalCount 1 -Encoding UTF8) -ne $hdr) {
@@ -130,6 +136,6 @@ if (-not (Test-Path $file)) {
     $all = @(Get-Content $file -Encoding UTF8); $all[0] = $hdr
     $all | Out-File $file -Encoding utf8
 }
-('{0:yyyy-MM-dd HH:mm:ss},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10},{11},{12},{13},{14},{15}' -f (Get-Date),
-    $ssd.Temperature, $ssd.TemperatureMax, $cpu, $gT, $gU, $gW, $ac, $batt, $freeMB, $cpuT, $cpuPerf, $tzLimit, $core, $tjDist, $gpuState) |
+('{0:yyyy-MM-dd HH:mm:ss},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10},{11},{12},{13},{14},{15},{16},{17}' -f (Get-Date),
+    $ssd.Temperature, $ssd.TemperatureMax, $cpu, $gT, $gU, $gW, $ac, $batt, $freeMB, $cpuT, $cpuPerf, $tzLimit, $core, $tjDist, $gpuState, $topCpu, $topRam) |
     Out-File $file -Append -Encoding utf8

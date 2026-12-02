@@ -36,6 +36,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<這個 skill 的資料夾>
 | AC / Battery | 1＝插電、0＝用電池；電量 % |
 | FreeRAM_MB | 可用記憶體 MB |
 | GPU_State | 這一筆顯卡有沒有查（1.0.1 起）：`on`＝NVIDIA 醒著有查、`sleep`＝獨顯休眠沒查、`battery`＝用電池沒查、`igpu`＝沒有 NVIDIA。為了不把休眠的獨顯叫醒（會耗電），sleep／battery 時 GPU 三欄刻意留空 |
+| Top_CPU / Top_RAM | 誰在吃效能（1.0.2 起）：那一分鐘最吃 CPU（佔整顆 CPU 的 %）、最吃記憶體（MB，工作集）的前三名，格式 `chrome:35\|Code:12`；同名程序合併。摘要「誰在吃效能」那段已整理好 |
 | CPU_Core / CPU_TjDist | **精準溫度模組**（可選，`RigDoc\lhm` 存在才有）：CPU 核心真實溫度、離降頻點（TjMax）幾度。有值時以它判斷 CPU 過熱，CPU_C 只當參考；AMD 等讀不到 TjMax 時 CPU_TjDist 空白 |
 
 同資料夾還有：`alerts.log`（跳過的通知與完整解法）、`daily-report.txt`（每天 22:00 的統計）。
@@ -48,6 +49,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<這個 skill 的資料夾>
 - SSD 持續 ≥80°C（任一筆 ≥85°C 算危險）、可用記憶體持續 <500 MB：各機型通用
 - **被限速**（最直接的「電腦變慢」證據，溫度讀不準時以它為準）：插電，且「CPU 負載 ≥25% 但 CPU_Perf <50%」或「TZ_Limit <100」，累計 5 分鐘就通知。摘要「CPU 效能」那行有分鐘數和時刻
 - 有精準溫度模組時：CPU 核心離 TjMax ≤5°C（讀不到 TjMax 時核心 ≥90°C）持續就通知，主機板溫度區不再重複報。模組狀態：`powershell -ExecutionPolicy Bypass -File $env:USERPROFILE\RigDoc\precise-temp.ps1 -Status`；沒裝不要主動幫使用者裝（要下載第三方檔案、裝核心驅動），只說明可以裝
+- **找元凶**：使用者問「誰在吃效能／為什麼變慢／RAM 被誰吃掉」時，用摘要「誰在吃效能」那段（CPU 忙時、被限速時、RAM 最少時各是誰）具體點名程式，不要只說 RAM 高。注意 Top_RAM 是工作集加總，會比工作管理員多一點；`MsMpEng`＝Defender 掃描、`SearchIndexer`＝搜尋索引、`TiWorker`＝Windows Update，屬系統行為
 - 想固定用自己的數字：安裝資料夾 `alert-check.ps1` 開頭的 `$OVERRIDE`
 
 **SSD_MaxC 不是歷史最高溫**：Windows 的 TemperatureMax 在 NVMe 上多半是 SSD 內建的警告溫度，從第一筆起就固定不變。不要說 SSD「曾經到過」這個溫度。
