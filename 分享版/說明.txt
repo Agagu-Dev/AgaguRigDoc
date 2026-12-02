@@ -11,15 +11,24 @@
 3. 看到「安裝完成！」就好了，右下角會跳一則測試通知
 ※ 裝過舊版（舊名 HWMonitor）的話直接安裝即可：會自動停用舊版、把舊記錄複製過來。
 
+※ 介面語言跟著 Windows 顯示語言（中文或英文）。想固定語言：在 RigDoc 資料夾放 lang.txt，內容寫 zh 或 en。
+※ 英文說明見 README-en.txt。本軟體採 MIT 授權（見 LICENSE），可免費使用、修改、散布。
+
 【安裝後會有什麼】
 ・桌面「機醫 RigDoc」：點兩下開一個視窗，每 2 秒更新 CPU、CPU 效能（有沒有被限速）、CPU 溫度、
   記憶體、硬碟、顯卡、SSD 溫度，還有最吃記憶體的 5 個程式。綠＝正常、黃＝偏高、紅＝過高。關掉視窗就結束。
+・桌面「機醫 RigDoc 歷史圖表」：用瀏覽器打開最近 24 小時／7 天／30 天的圖表：溫度、CPU 負載與效能
+  （被限速的時段標淡紅底）、可用記憶體。網頁只在本機，不連網
 ・背景自動記錄：每分鐘記一筆，存在「使用者資料夾\RigDoc\logs」
 ・異常通知：CPU 過熱、顯卡過熱、SSD 過熱（≥80°C）、記憶體快用完時
   CPU／顯卡的警戒線會依這台電腦自己回報的降頻溫度自動決定（讀不到才用 95°C／87°C）；
   內顯（Intel Arc／AMD）跟 CPU 同一顆晶片，只看 CPU 的警戒線
   會跳通知並附解決方法（同一種問題 3 小時內只提醒一次；玩遊戲時會被「勿打擾」收進通知中心）
-・每日報告：每天 22:00 寫入 logs\daily-report.txt，有異常才通知
+・限速通知：插電時 CPU 在忙卻跑不快（效能低於基礎時脈一半），或主機板回報正在降頻，累計 5 分鐘就通知。
+  不靠溫度判斷，直接看「有沒有變慢」，溫度讀不準的電腦也抓得到
+・每日報告：每天 22:00 寫入 logs\daily-report.txt，有異常才通知（22:00 沒開機的話，下次開機補寫前一天）
+・新版提醒：每天查一次 GitHub 有沒有新版，有就跳通知（只提醒，不會自動下載或安裝）
+・記錄保留：只留最近 6 個月，更舊的自動刪除
 
 【耗電／耗資源】
 幾乎沒有。每分鐘跑一次約 2～5 秒的小程式，一個月記錄約 3MB。
@@ -31,8 +40,31 @@
   （內顯與 CPU 在同一顆晶片上，記錄檔仍寫在 GPU_C 欄）
 ・SSD 溫度要等背景記錄寫入後才會顯示（安裝後約 1 分鐘）
 
+・CPU 溫度讀不準時，請以「限速通知」為準：有沒有變慢比幾度更重要
+・有多顆硬碟時，SSD 溫度記的是當下最熱的那一顆
+
+【可選：精準溫度模組】
+安裝時會問要不要加裝（預設不裝）。裝了之後讀得到 CPU 晶片的核心溫度，CPU 過熱改用「離降頻點幾度」判斷，
+即時視窗和歷史圖表多一條「CPU 核心（精準）」。
+・會從 GitHub 下載 LibreHardwareMonitor（約 6.5 MB，開源）並安裝 PawnIO 核心驅動（微軟簽章，約 3.3 MB）；
+  下載後會核對檔案指紋，對不上就不裝。少數防毒軟體可能會提醒，屬正常現象
+・之後再裝／查狀態／移除（在 PowerShell 執行）：
+    powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\RigDoc\precise-temp.ps1" -Install
+    powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\RigDoc\precise-temp.ps1" -Status
+    powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\RigDoc\precise-temp.ps1" -Uninstall -RemoveDriver
+  （-RemoveDriver 會一併移除 PawnIO 驅動；FanControl 等其他軟體也在用的話就不要加）
+
+【隱私】
+・所有記錄只存在這台電腦的「使用者資料夾\RigDoc\logs」，不會上傳到任何地方
+・唯一的連網動作是每天讀一次 GitHub 上的版本號檔（VERSION），不會送出這台電腦的任何資料。
+  不想連網：用記事本打開 RigDoc\alert-check.ps1，把 $UPDATE_CHECK = $true 改成 $false
+  （加裝精準溫度模組時會另外從 GitHub 下載一次檔案，只下載、不上傳）
+・記錄內容：溫度、負載、可用記憶體、電源狀態、硬體型號；不記錄你開了什麼檔案、網站或帳號
+  （即時視窗會顯示最吃記憶體的程式名稱，但不會寫進記錄檔）
+
 【解除安裝】
 點兩下「解除安裝.bat」→ 按「是」。記錄檔會保留，不要的話直接刪除 RigDoc 資料夾。
+有裝精準溫度模組的話，會先問要不要一併移除 PawnIO 驅動。
 
 【想請人分析】
 把 RigDoc\logs 資料夾裡的 temps-年-月.csv 和 daily-report.txt 傳給懂的人（或 AI）看。
