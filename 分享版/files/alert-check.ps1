@@ -311,8 +311,8 @@ if ($Mode -eq 'Daily') {
     }
 
     # 記錄保留：月記錄檔只留最近 $KEEP_MONTHS 個月；文字記錄只留最後 3000 行
-    $keepFrom = 'temps-{0:yyyy-MM}.csv' -f (Get-Date).AddMonths(-$KEEP_MONTHS)
-    Get-ChildItem $logDir -Filter 'temps-*.csv' | Where-Object { $_.Name -match '^temps-\d{4}-\d{2}\.csv$' -and $_.Name -lt $keepFrom } |
+    $keepMonth = '{0:yyyy-MM}' -f (Get-Date).AddMonths(-$KEEP_MONTHS)
+    Get-ChildItem $logDir -Filter '*.csv' | Where-Object { $_.Name -match '^(temps|apps)-(\d{4}-\d{2})\.csv$' -and $Matches[2] -lt $keepMonth } |
         Remove-Item -Force
     foreach ($f in $alerts, $daily) {
         $lines = @(Get-Content $f -Encoding UTF8)

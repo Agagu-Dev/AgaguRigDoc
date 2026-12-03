@@ -18,7 +18,10 @@ RigDoc\lang.txt containing en or zh.
   CPU temperature, memory, disk, GPU, SSD temperature and the 5 programs using the most memory.
   Green = OK, yellow = high, red = too high. Close the window to exit.
 - Desktop "RigDoc History": opens a page in your browser with 24-hour / 7-day / 30-day charts of
-  temperatures, CPU load and performance (throttled periods shaded red) and free memory.
+  temperatures, CPU load and performance (throttled periods shaded red), GPU load and free memory,
+  plus a "Programs" section: a program map (browsers / dev tools / communication... and each program,
+  by CPU or memory), rankings, which programs use the CPU at which hours, who was running during
+  overheating / throttling / low memory, and memory use over time of the biggest users (to spot leaks).
 - Background logging: one record per minute in <your user folder>\RigDoc\logs
 - Notifications with fixes: CPU / GPU / SSD overheating, CPU throttling, low memory
   (the same problem is reported at most once every 3 hours)
@@ -30,7 +33,9 @@ RigDoc\lang.txt containing en or zh.
 - Who is using it: the top 3 CPU and memory users are logged every minute (processes with the same
   name are combined, e.g. all chrome tabs). Notifications say "Top CPU users at the time: chrome 35%...";
   hover over the CPU or memory chart in the history page to see who it was at that minute; the live
-  window lists the current top 5.
+  window lists the current top 5. Usage of all programs is also summarized every hour
+  (logs\apps-YYYY-MM.csv), so background programs below 3rd place show up too; only programs with
+  noticeable usage are kept, about 1-2 MB per month.
 - Daily report: written to logs\daily-report.txt at 22:00; notifies only when something is wrong
 - Update notice: checks GitHub once a day and notifies you of a new version (never downloads or installs anything)
 - Records older than 6 months are deleted automatically
@@ -67,7 +72,7 @@ history chart get a "CPU core (precise)" line.
   about your PC is sent. To turn it off, open RigDoc\alert-check.ps1 in Notepad and change
   $UPDATE_CHECK = $true to $false. (Adding the precise module downloads its files from GitHub once; nothing is uploaded.)
 - Recorded: temperatures, load, free memory, power state, hardware model names, and the names of the
-  top 3 CPU and memory users each minute (e.g. chrome, Teams). Not recorded: window titles, your files,
+  top 3 CPU and memory users each minute and of each program's hourly usage (e.g. chrome, Teams). Not recorded: window titles, your files,
   websites or accounts. Before sending your records to someone, note they will see which programs you used.
 
 [Uninstall]

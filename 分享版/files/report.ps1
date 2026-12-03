@@ -18,7 +18,7 @@ $rows = @(Get-ChildItem $logDir -Filter 'temps-*.csv' | Sort-Object Name |
 
 # 欄式資料（每欄一個陣列），空值用 null；時間用「當地時間當成 UTC」的秒數，網頁端用 UTC 顯示就是當地時間。
 # 30 天約 4 萬筆 × 10 欄，ConvertTo-Json 在 PowerShell 5.1 會很慢，所以自己組 JSON
-$cols = 'CPU_C', 'GPU_C', 'SSD_C', 'CPU_Load', 'GPU_Load', 'CPU_Perf', 'TZ_Limit', 'FreeRAM_MB', 'AC', 'CPU_Core'
+$cols = 'CPU_C', 'GPU_C', 'SSD_C', 'CPU_Load', 'GPU_Load', 'GPU_W', 'CPU_Perf', 'TZ_Limit', 'FreeRAM_MB', 'AC', 'CPU_Core'
 $epoch = [datetime]'1970-01-01'
 $ts = foreach ($r in $rows) { [long](([datetime]$r.Time) - $epoch).TotalSeconds }
 $parts = @('"t":[' + (@($ts) -join ',') + ']')
@@ -32,6 +32,25 @@ foreach ($c in 'Top_CPU', 'Top_RAM') {
     $parts += '"' + $c + '":[' + (@($vals) -join ',') + ']'
 }
 $dataJson = '{' + ($parts -join ',') + '}'
+
+# 每小時所有程式統計（apps-YYYY-MM.csv，1.0.3 起）：程式名稱另存一份清單，每列只放編號，檔案比較小
+$appRows = @(Get-ChildItem $logDir -Filter 'apps-*.csv' | Sort-Object Name |
+             Where-Object { $_.Name -ge ('apps-{0:yyyy-MM}.csv' -f $since) } |
+             ForEach-Object { Import-Csv $_.FullName } |
+             Where-Object { $_.Hour -and [datetime]$_.Hour -ge $since.AddHours(-1) })
+$nameIdx = @{}; $names = New-Object Collections.Generic.List[string]
+$ah = foreach ($r in $appRows) { [long](([datetime]$r.Hour) - $epoch).TotalSeconds }
+$aa = foreach ($r in $appRows) {
+    $n = "$($r.App)" -replace '[^\w .\-+()\[\]#&]', ''
+    if (-not $nameIdx.ContainsKey($n)) { $nameIdx[$n] = $names.Count; $names.Add($n) }
+    $nameIdx[$n]
+}
+$num = { param($col) foreach ($r in $appRows) { $v = $r.$col; if ($v -match '^-?\d+(\.\d+)?$') { $v } else { '0' } } }
+$appsJson = '{"names":[' + ((@($names) | ForEach-Object { '"' + $_ + '"' }) -join ',') + '],' +
+            '"h":[' + (@($ah) -join ',') + '],"a":[' + (@($aa) -join ',') + '],' +
+            '"s":[' + (@(& $num 'Seen') -join ',') + '],"l":[' + (@(& $num 'Logged') -join ',') + '],' +
+            '"c":[' + (@(& $num 'CpuAvg') -join ',') + '],"m":[' + (@(& $num 'CpuMax') -join ',') + '],' +
+            '"r":[' + (@(& $num 'RamAvgMB') -join ',') + '],"x":[' + (@(& $num 'RamMaxMB') -join ',') + ']}'
 $thrFile = Join-Path $logDir 'thresholds.json'
 $thr = if (Test-Path $thrFile) { Get-Content $thrFile -Raw -Encoding UTF8 | ConvertFrom-Json }
 $meta = [ordered]@{
@@ -45,7 +64,7 @@ $meta = [ordered]@{
     throttlePerf = if ($thr.THROTTLE_PERF) { $thr.THROTTLE_PERF } else { 50 }
     totalRamMB = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1MB)
 }
-$json = '{"meta":' + (($meta | ConvertTo-Json -Compress) -replace '</', '<\/') + ',"d":' + $dataJson + '}'
+$json = '{"meta":' + (($meta | ConvertTo-Json -Compress) -replace '</', '<\/') + ',"d":' + $dataJson + ',"apps":' + $appsJson + '}'
 
 $html = @'
 <!doctype html>
@@ -84,6 +103,31 @@ canvas { width:100%; height:200px; display:block; }
 .tip { position:absolute; pointer-events:none; background:var(--fg); color:var(--bg); font-size:12px; padding:6px 8px; border-radius:6px; white-space:nowrap; display:none; z-index:2; }
 .empty { color:var(--muted); padding:40px 0; text-align:center; }
 footer { color:var(--muted); font-size:12px; margin-top:20px; }
+/* 應用程式區：類別色（深淺模式都看得清楚的中等彩度） */
+:root { --k0:#4c6ef5; --k1:#12b886; --k2:#f59f00; --k3:#e64980; --k4:#7950f2; --k5:#fa5252; --k6:#868e96; --k7:#15aabf; }
+h2.sec { font-size:17px; margin:26px 0 10px; }
+.src { color:var(--muted); font-size:12px; margin:-6px 0 10px; }
+.seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; margin-bottom:8px; }
+.seg button { border:0; background:var(--card); color:var(--fg); padding:4px 12px; font:inherit; font-size:13px; cursor:pointer; }
+.seg button.on { background:var(--fg); color:var(--bg); }
+.tm { position:relative; height:360px; border-radius:8px; overflow:hidden; }
+.tm .cat { position:absolute; box-sizing:border-box; border:2px solid var(--card); border-radius:6px; overflow:hidden; }
+.tm .cat > b { position:absolute; left:6px; top:3px; font-size:12px; color:#fff; text-shadow:0 1px 2px rgba(0,0,0,.4); white-space:nowrap; z-index:1; }
+.tm .app { position:absolute; box-sizing:border-box; border:1px solid rgba(255,255,255,.35); color:#fff; font-size:12px; padding:3px 5px; overflow:hidden; line-height:1.25; text-shadow:0 1px 2px rgba(0,0,0,.35); }
+.tm .app small { display:block; opacity:.85; font-size:11px; }
+.cols2 { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:14px; }
+.rank { display:grid; grid-template-columns:minmax(80px,30%) 1fr auto; gap:4px 8px; align-items:center; font-size:13px; }
+.rank .n { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rank .b { height:10px; border-radius:5px; background:var(--grid); overflow:hidden; }
+.rank .b i { display:block; height:100%; border-radius:5px; }
+.rank .v { color:var(--muted); font-variant-numeric:tabular-nums; text-align:right; }
+.heat { overflow-x:auto; }
+.heat table { border-collapse:separate; border-spacing:2px; font-size:11px; }
+.heat td { width:22px; height:20px; text-align:center; border-radius:3px; color:var(--fg); }
+.heat td.n { width:auto; text-align:right; padding-right:6px; white-space:nowrap; font-size:12px; }
+.heat th { font-weight:normal; color:var(--muted); font-size:10px; }
+.inc h3 { font-size:13px; margin:8px 0 4px; }
+.inc .none { color:var(--muted); font-size:13px; }
 </style>
 </head>
 <body>
@@ -233,7 +277,7 @@ function chart(title, note, series, opts) {
     [lo - 1, lo].forEach(i => { if (i >= r.i0 && i < r.i1 && Math.abs(D.t[i] - t) < bd) { bd = Math.abs(D.t[i] - t); best = i; } });
     if (best < 0 || bd > 15 * 60) { tip.style.display = 'none'; draw(mx); return; }
     const parts = [fmtTime(D.t[best])];
-    series.forEach(s => { let v = D[s.col][best]; if (v !== null && s.scale) v = v * s.scale; parts.push(s.label + ': ' + (v === null ? '-' : (Math.round(v * 10) / 10) + (opts.unit || ''))); });
+    series.forEach(s => { let v = D[s.col][best]; if (v !== null && s.scale) v = v * s.scale; parts.push(s.label + ': ' + (v === null ? '-' : (Math.round(v * 10) / 10) + (s.unit !== undefined ? s.unit : (opts.unit || '')))); });
     if (throttled(best)) parts.push(T('⚠ 被限速', '⚠ throttled'));
     if (opts.top && D[opts.top][best]) {   // 那一分鐘最吃 CPU／記憶體的前三名
       parts.push(opts.top === 'Top_RAM' ? T('最吃記憶體：', 'Top memory:') : T('最吃 CPU：', 'Top CPU:'));
@@ -272,9 +316,245 @@ function render() {
         T('效能 % = 實際速度 ÷ 基礎時脈。CPU 在忙、效能卻很低＝被限速（淡紅底）。滑鼠移上去可看那一分鐘最吃 CPU 的程式。', 'Performance % = actual speed ÷ base clock. Busy but low performance = throttled (red shading). Hover to see the top CPU users at that minute.'),
         [{ col: 'CPU_Load', label: T('負載', 'Load'), color: '--load' }, { col: 'CPU_Perf', label: T('效能', 'Performance'), color: '--perf' }],
         { min: 0, max: 200, unit: '%', shadeThrottle: true, lines: [], top: 'Top_CPU' });
+  // 顯卡：內顯只畫負載（溫度跟 CPU 同一顆晶片，看上面的溫度圖）；NVIDIA 加畫功耗
+  const gpuS = [{ col: 'GPU_Load', label: T('顯卡負載', 'GPU load'), color: '--gpu', unit: '%' }];
+  if (M.gpuWarn !== null && D.GPU_W.some(v => v !== null)) gpuS.push({ col: 'GPU_W', label: T('功耗（W）', 'Power (W)'), color: '--perf', unit: ' W' });
+  chart(T('顯卡', 'GPU'),
+        M.gpuWarn === null ? T('內顯負載（3D 引擎）。內顯溫度跟 CPU 同一顆晶片，看上面的溫度圖。', 'Integrated GPU load (3D engine). Its temperature is the CPU temperature above.')
+                           : T('NVIDIA 獨顯負載與功耗；溫度在上面的溫度圖。用電池或獨顯休眠時刻意不讀（線會斷開），避免把它叫醒耗電。', 'NVIDIA GPU load and power; its temperature is in the temperature chart. Not read on battery or while the GPU sleeps (gaps), to avoid waking it.'),
+        gpuS, { min: 0, max: Math.max(100, Math.ceil(D.GPU_W.reduce((a, v) => v !== null && v > a ? v : a, 0) / 50) * 50), unit: gpuS.length > 1 ? '' : '%', lines: [] });
   chart(T('可用記憶體', 'Free memory'), T('越低越吃緊；長時間低於警戒線才需要加記憶體。滑鼠移上去可看那一分鐘最吃記憶體的程式。', 'Lower means tighter; only consider more RAM if it stays below the line for long. Hover to see the top memory users at that minute.'),
         [{ col: 'FreeRAM_MB', label: T('可用', 'Free'), color: '--ram', scale: 1 / 1024 }],
         { min: 0, max: Math.max(1, Math.ceil(M.totalRamMB / 1024)), unit: 'G', lines: [{ v: M.ramLow / 1024, label: T('警戒線 ', 'Limit ') + M.ramLow + ' MB' }], top: 'Top_RAM' });
+  apps(r);
+}
+
+// ================= 應用程式 =================
+// 資料來源：優先用每小時所有程式統計（RAW.apps，1.0.3 起）；這段時間還沒有就退回每分鐘前三名（Top_CPU／Top_RAM），會低估排第四名以後的程式
+const A = RAW.apps;
+const CATS = [
+  [T('瀏覽器', 'Browsers'), /^(chrome|msedge|firefox|brave|opera|opera_gx|vivaldi|arc|iexplore|whale)$/i],
+  [T('開發工具', 'Dev tools'), /^(code|cursor|windsurf|devenv|node|pwsh|powershell|powershell_ise|windowsterminal|openconsole|git|git-remote-https|dotnet|java|javaw|python|pythonw|claude|codex|rider64|idea64|pycharm64|webstorm64|ssms|sqlservr|docker.*|com\.docker.*|vmmem.*|wsl.*|wslhost|msbuild|vbcscompiler|conhost|cmd|bash|tsc|esbuild|uv)$/i],
+  [T('通訊', 'Communication'), /^(teams|ms-teams|msteams|line|discord|slack|telegram|wechat|weixin|zoom|skype|whatsapp|signal|outlook|olk|thunderbird|messenger)$/i],
+  [T('辦公文書', 'Office'), /^(winword|excel|powerpnt|onenote|onenotem|acrobat|acrord32|wps|et|wpp|notepad|notepad\+\+|obsidian|notion|xmind)$/i],
+  [T('影音遊戲', 'Media & games'), /^(spotify|vlc|potplayer.*|linemediaplayer|steam.*|epicgameslauncher|battle\.net|riotclient.*|leagueclient.*|obs64|mpc-hc64|wmplayer|music\.ui|video\.ui|mumuplayer.*|mumuvmmheadless|hd-player|ldplayer.*|nemuheadless)$/i],
+  [T('防毒安全', 'Security'), /^(msmpeng|nissrv|mpdefendercoreservice|securityhealth.*|smartscreen|mbam.*|avp|ekrn|mcshield|ccsvchst)$/i],
+  [T('Windows 系統', 'Windows'), /^(system|svchost|explorer|dwm|csrss|lsass|services|wininit|winlogon|smss|spoolsv|search.*|tiworker|trustedinstaller|wmiprvse|runtimebroker|shellexperiencehost|startmenuexperiencehost|taskmgr|audiodg|ctfmon|sihost|fontdrvhost|textinputhost|dllhost|taskhostw|widgets|widgetservice|phoneexperiencehost|applicationframehost|lockapp|backgroundtaskhost|compattelrunner|msedgewebview2|workloadssessionhost|onedrive|wudfhost|usocoreworker|mousocoreworker|sgrmbroker|systemsettings|gamebar.*|nvcontainer|nvdisplay.*|igfx.*|intel.*|amd.*|rtk.*|ngciso|lsaiso|unsecapp|wlanext|memcompression|crossdeviceservice)$/i],
+];
+const OTHER = T('其他', 'Other');
+const catOf = n => { for (const [c, re] of CATS) if (re.test(n)) return c; return OTHER; };
+const catColor = c => { const i = CATS.findIndex(x => x[0] === c); return css('--k' + (i < 0 ? 6 : i)); };
+const fmtMB = v => v >= 1024 ? (v / 1024).toFixed(1) + ' GB' : Math.round(v) + ' MB';
+const parseTop = s => s ? s.split('|').map(e => { const k = e.lastIndexOf(':'); return [e.slice(0, k), +e.slice(k + 1)]; }) : [];
+
+// 回傳 { list:[{name, cpu(平均佔整顆 CPU %), cpuMax, ram(整段平均 MB), ramMax, seen}], mins, src:'hour'|'top3' }
+function appAgg(r) {
+  const m = new Map(), get = n => { if (!m.has(n)) m.set(n, { name: n, cpuSum: 0, cpuMax: 0, ramSum: 0, ramMax: 0, seen: 0 }); return m.get(n); };
+  let mins = 0, src = 'hour';
+  const idx = []; for (let i = 0; i < A.h.length; i++) if (A.h[i] >= r.start - 3599 && A.h[i] <= r.end) idx.push(i);
+  if (idx.length) {
+    const hours = new Map();
+    idx.forEach(i => { hours.set(A.h[i], A.l[i]); const o = get(A.names[A.a[i]]);
+      o.cpuSum += A.c[i] * A.l[i]; o.cpuMax = Math.max(o.cpuMax, A.m[i]); o.ramSum += A.r[i] * A.s[i]; o.ramMax = Math.max(o.ramMax, A.x[i]); o.seen += A.s[i]; });
+    hours.forEach(l => mins += l);
+  } else {
+    src = 'top3';
+    for (let i = r.i0; i < r.i1; i++) {
+      if (!D.Top_RAM[i]) continue; mins++;
+      parseTop(D.Top_CPU[i]).forEach(([n, v]) => { const o = get(n); o.cpuSum += v; o.cpuMax = Math.max(o.cpuMax, v); });
+      parseTop(D.Top_RAM[i]).forEach(([n, v]) => { const o = get(n); o.ramSum += v; o.ramMax = Math.max(o.ramMax, v); o.seen++; });
+    }
+  }
+  const list = [...m.values()].map(o => ({ name: o.name, cat: catOf(o.name), cpu: mins ? o.cpuSum / mins : 0, cpuMax: o.cpuMax,
+    ram: mins ? o.ramSum / mins : 0, ramMax: o.ramMax, seen: o.seen }));
+  return { list, mins, src };
+}
+
+// 方塊圖排版（squarified treemap）：items=[{v}]，回傳每個的 x,y,w,h
+function squarify(items, x, y, w, h) {
+  const out = [], total = items.reduce((s, it) => s + it.v, 0);
+  if (!total || w <= 0 || h <= 0) return out;
+  const k = w * h / total; let rest = items.filter(it => it.v > 0).map(it => ({ it, a: it.v * k }));
+  const worst = (row, side) => { const s = row.reduce((p, c) => p + c.a, 0); let mx = 0, mn = Infinity; row.forEach(c => { mx = Math.max(mx, c.a); mn = Math.min(mn, c.a); }); return Math.max(side * side * mx / (s * s), s * s / (side * side * mn)); };
+  while (rest.length) {
+    const side = Math.min(w, h); let row = [rest[0]], i = 1;
+    while (i < rest.length && worst(row.concat(rest[i]), side) <= worst(row, side)) { row.push(rest[i]); i++; }
+    rest = rest.slice(i);
+    const s = row.reduce((p, c) => p + c.a, 0);
+    if (w >= h) { const cw = s / h; let yy = y; row.forEach(c => { const ch = c.a / cw; out.push({ it: c.it, x, y: yy, w: cw, h: ch }); yy += ch; }); x += cw; w -= cw; }
+    else { const ch = s / w; let xx = x; row.forEach(c => { const cw = c.a / ch; out.push({ it: c.it, x: xx, y, w: cw, h: ch }); xx += cw; }); y += ch; h -= ch; }
+  }
+  return out;
+}
+
+function card(title, note) {
+  const c = document.createElement('div'); c.className = 'card';
+  c.innerHTML = '<h2></h2><div class="note"></div>';
+  c.querySelector('h2').textContent = title; c.querySelector('.note').textContent = note || '';
+  document.getElementById('charts').appendChild(c); return c;
+}
+
+let tmMode = 'cpu';
+function apps(r) {
+  const ag = appAgg(r);
+  const h = document.createElement('h2'); h.className = 'sec'; h.textContent = T('應用程式', 'Programs');
+  document.getElementById('charts').appendChild(h);
+  const src = document.createElement('div'); src.className = 'src';
+  src.textContent = ag.src === 'hour'
+    ? T('資料：每小時所有程式統計（同名程序合併；CPU % 是佔整顆 CPU）。', 'Source: hourly stats of all programs (same-name processes combined; CPU % is the share of the whole CPU).')
+    : T('資料：每分鐘前三名（還沒有每小時統計，裝新版滿一小時後會更完整；排第四名以後的程式會被低估）。', 'Source: per-minute top 3 (hourly stats appear an hour after updating; programs below 3rd place are under-counted).');
+  document.getElementById('charts').appendChild(src);
+  if (!ag.list.length) { const e = document.createElement('div'); e.className = 'empty';
+    e.textContent = T('這段時間還沒有程式用量記錄（1.0.2 之前的記錄沒有這項）。', 'No program usage recorded in this period (records before 1.0.2 do not have it).');
+    document.getElementById('charts').appendChild(e); return; }
+
+  // 1) 應用程式地圖：類別 → 程式，面積＝用量
+  const c1 = card(T('應用程式地圖', 'Program map'), T('大方塊是類別、小方塊是程式，面積越大吃越多。滑鼠移上去看數字。', 'Big blocks are categories, small blocks are programs; bigger means more usage. Hover for numbers.'));
+  const seg = document.createElement('div'); seg.className = 'seg';
+  [['cpu', 'CPU'], ['ram', T('記憶體', 'Memory')]].forEach(([k, lab]) => { const b = document.createElement('button'); b.textContent = lab; b.className = tmMode === k ? 'on' : '';
+    b.onclick = () => { tmMode = k; const sy = window.scrollY; render(); window.scrollTo(0, sy); }; seg.appendChild(b); });
+  c1.appendChild(seg);
+  const tm = document.createElement('div'); tm.className = 'tm'; c1.appendChild(tm);
+  const val = o => tmMode === 'cpu' ? o.cpu : o.ram;
+  const fmtV = o => tmMode === 'cpu' ? o.cpu.toFixed(1) + '%' : fmtMB(o.ram);
+  const cats = new Map();
+  ag.list.filter(o => val(o) > 0).forEach(o => { if (!cats.has(o.cat)) cats.set(o.cat, []); cats.get(o.cat).push(o); });
+  const catItems = [...cats.entries()].map(([c, l]) => ({ c, l: l.sort((a, b) => val(b) - val(a)), v: l.reduce((s, o) => s + val(o), 0) })).sort((a, b) => b.v - a.v);
+  requestAnimationFrame(() => {
+    const W = tm.clientWidth, H = tm.clientHeight;
+    squarify(catItems, 0, 0, W, H).forEach(cr => {
+      const d = document.createElement('div'); d.className = 'cat';
+      Object.assign(d.style, { left: cr.x + 'px', top: cr.y + 'px', width: cr.w + 'px', height: cr.h + 'px', background: catColor(cr.it.c) });
+      d.title = cr.it.c + '  ' + (tmMode === 'cpu' ? cr.it.v.toFixed(1) + '%' : fmtMB(cr.it.v));
+      const head = cr.h > 46 && cr.w > 60 ? 18 : 0;
+      if (head) { const b = document.createElement('b'); b.textContent = cr.it.c; d.appendChild(b); }
+      // 小程式太多時合併成「其他 N 個」，方塊才不會碎成一堆細條
+      let apps = cr.it.l; const tot = cr.it.v;
+      const big = apps.filter(o => val(o) >= tot * 0.04).slice(0, 12), small = apps.filter(o => !big.includes(o));
+      if (small.length) big.push({ name: T('其他 ', '') + small.length + T(' 個', ' more'), cat: cr.it.c, cpu: small.reduce((s, o) => s + o.cpu, 0), ram: small.reduce((s, o) => s + o.ram, 0), merged: small });
+      squarify(big.map(o => ({ o, v: val(o) })), 0, head, cr.w - 4, cr.h - 4 - head).forEach(ar => {
+        const a = document.createElement('div'); a.className = 'app';
+        Object.assign(a.style, { left: ar.x + 'px', top: ar.y + 'px', width: ar.w + 'px', height: ar.h + 'px' });
+        const o = ar.it.o;
+        a.title = o.merged ? o.merged.map(m => m.name + '  ' + fmtV(m)).join('\n') : o.name + '  ' + fmtV(o) + (tmMode === 'cpu' ? T('（最高 ', ' (peak ') + o.cpuMax + '%）' : T('（最高 ', ' (peak ') + fmtMB(o.ramMax) + '）');
+        if (ar.w > 44 && ar.h > 18) { a.textContent = o.name; if (ar.h > 34) { const s = document.createElement('small'); s.textContent = fmtV(o); a.appendChild(s); } }
+        d.appendChild(a);
+      });
+      tm.appendChild(d);
+    });
+  });
+
+  // 2) 排行榜
+  const c2 = card(T('排行榜', 'Rankings'), T('這段時間平均：CPU 是佔整顆 CPU 的 %，記憶體是平均佔用（沒開的時候算 0）。', 'Average over the period: CPU is the share of the whole CPU, memory is average use (0 while not running).'));
+  const g2 = document.createElement('div'); g2.className = 'cols2'; c2.appendChild(g2);
+  [['cpu', T('最吃 CPU', 'Top CPU'), o => o.cpu.toFixed(1) + '%'], ['ram', T('最吃記憶體', 'Top memory'), o => fmtMB(o.ram)]].forEach(([k, title, f]) => {
+    const box = document.createElement('div'); const hh = document.createElement('h3'); hh.textContent = title; hh.style.cssText = 'font-size:13px;margin:4px 0 8px'; box.appendChild(hh);
+    const top = ag.list.filter(o => o[k] > 0).sort((a, b) => b[k] - a[k]).slice(0, 10), mx = top.length ? top[0][k] : 1;
+    const g = document.createElement('div'); g.className = 'rank';
+    top.forEach(o => { const n = document.createElement('div'); n.className = 'n'; n.textContent = o.name; n.title = o.cat;
+      const b = document.createElement('div'); b.className = 'b'; const i = document.createElement('i'); i.style.width = (o[k] / mx * 100) + '%'; i.style.background = catColor(o.cat); b.appendChild(i);
+      const v = document.createElement('div'); v.className = 'v'; v.textContent = f(o); g.append(n, b, v); });
+    box.appendChild(g); g2.appendChild(box);
+  });
+
+  // 3) 時段熱圖：前 8 名程式 × 一天 24 小時，格子越深＝那個時段平均越吃 CPU
+  const c3 = card(T('什麼時段誰在吃 CPU', 'When each program uses the CPU'), T('每格是那個鐘點的平均 CPU %（整段時間合起來看），顏色越深越吃。', 'Each cell is the average CPU % at that hour of day across the period; darker means more.'));
+  const topApps = ag.list.filter(o => o.cpu > 0).sort((a, b) => b.cpu - a.cpu).slice(0, 8).map(o => o.name);
+  const hodMin = new Array(24).fill(0), cell = new Map(topApps.map(n => [n, new Array(24).fill(0)]));
+  if (ag.src === 'hour') {
+    const seenHour = new Set();
+    for (let i = 0; i < A.h.length; i++) { if (A.h[i] < r.start - 3599 || A.h[i] > r.end) continue;
+      const hod = new Date(A.h[i] * 1000).getUTCHours(); if (!seenHour.has(A.h[i])) { seenHour.add(A.h[i]); hodMin[hod] += A.l[i]; }
+      const n = A.names[A.a[i]]; if (cell.has(n)) cell.get(n)[hod] += A.c[i] * A.l[i]; }
+  } else {
+    for (let i = r.i0; i < r.i1; i++) { if (!D.Top_RAM[i]) continue; const hod = new Date(D.t[i] * 1000).getUTCHours(); hodMin[hod]++;
+      parseTop(D.Top_CPU[i]).forEach(([n, v]) => { if (cell.has(n)) cell.get(n)[hod] += v; }); }
+  }
+  let hmax = 0; cell.forEach(arr => arr.forEach((v, h) => { if (hodMin[h]) hmax = Math.max(hmax, v / hodMin[h]); }));
+  const hw = document.createElement('div'); hw.className = 'heat';
+  const tb = document.createElement('table'); const hr = document.createElement('tr'); hr.appendChild(document.createElement('th'));
+  for (let h = 0; h < 24; h++) { const th = document.createElement('th'); th.textContent = h; hr.appendChild(th); }
+  tb.appendChild(hr);
+  const cpuC = css('--cpu');
+  topApps.forEach(n => { const tr = document.createElement('tr'); const td0 = document.createElement('td'); td0.className = 'n'; td0.textContent = n; tr.appendChild(td0);
+    cell.get(n).forEach((v, h) => { const td = document.createElement('td'); const avg = hodMin[h] ? v / hodMin[h] : null;
+      if (avg === null) { td.style.background = 'transparent'; td.title = h + T(' 點：沒開機', ':00 no records'); }
+      else { td.style.background = cpuC; td.style.opacity = (0.08 + 0.92 * (hmax ? avg / hmax : 0)).toFixed(2); td.title = n + '  ' + h + T(' 點  平均 ', ':00  avg ') + avg.toFixed(1) + '%'; }
+      tr.appendChild(td); });
+    tb.appendChild(tr); });
+  hw.appendChild(tb); c3.appendChild(hw);
+
+  // 4) 出事時誰在場：過熱、被限速、記憶體不足的那幾分鐘，前三名出現最多的程式
+  const c4 = card(T('出事時誰在場', 'Who was running when things went wrong'), T('過熱、被限速、記憶體不足的那幾分鐘裡，最常排進前三名的程式。', 'Programs most often in the top 3 during overheating, throttling or low-memory minutes.'));
+  const inc = document.createElement('div'); inc.className = 'inc cols2'; c4.appendChild(inc);
+  const hot = i => (D.CPU_C[i] !== null && D.CPU_C[i] >= M.cpuWarn);
+  const low = i => (D.FreeRAM_MB[i] !== null && D.FreeRAM_MB[i] < M.ramLow);
+  let anyInc = false;
+  [[T('被限速', 'Throttled'), throttled, 'Top_CPU', '%'], [T('CPU 過熱', 'CPU overheating'), hot, 'Top_CPU', '%'], [T('記憶體不足', 'Low memory'), low, 'Top_RAM', 'MB']].forEach(([title, test, col, unit]) => {
+    const cnt = new Map(); let n = 0;
+    for (let i = r.i0; i < r.i1; i++) { if (!D[col][i] || !test(i)) continue; n++;
+      parseTop(D[col][i]).forEach(([a, v]) => { const o = cnt.get(a) || { c: 0, s: 0 }; o.c++; o.s += v; cnt.set(a, o); }); }
+    if (!n) return; anyInc = true;
+    const box = document.createElement('div'); const h3 = document.createElement('h3'); h3.textContent = title + T('（' + n + ' 分鐘）', ' (' + n + ' min)'); box.appendChild(h3);
+    const g = document.createElement('div'); g.className = 'rank';
+    [...cnt.entries()].sort((a, b) => b[1].c - a[1].c).slice(0, 5).forEach(([a, o]) => {
+      const nm = document.createElement('div'); nm.className = 'n'; nm.textContent = a;
+      const b = document.createElement('div'); b.className = 'b'; const i = document.createElement('i'); i.style.width = (o.c / n * 100) + '%'; i.style.background = css('--bad'); b.appendChild(i);
+      const v = document.createElement('div'); v.className = 'v'; v.textContent = o.c + T(' 次・平均 ', '× · avg ') + (unit === 'MB' ? fmtMB(o.s / o.c) : Math.round(o.s / o.c) + '%');
+      g.append(nm, b, v); });
+    box.appendChild(g); inc.appendChild(box);
+  });
+  if (!anyInc) { const e = document.createElement('div'); e.className = 'none'; e.textContent = T('這段時間沒有過熱、被限速或記憶體不足 👍', 'No overheating, throttling or low memory in this period 👍'); inc.appendChild(e); }
+
+  // 5) 記憶體成長：前 5 名吃記憶體的程式，用量隨時間的變化；一路往上爬可能是記憶體洩漏
+  const c5 = card(T('記憶體用量變化', 'Memory use over time'), T('最吃記憶體的 5 個程式（開著的時候平均用量）。一直往上爬、重開才降下來，多半是程式有記憶體洩漏，可以定期重開它。', 'The 5 biggest memory users (average while running). A line that keeps climbing until a restart usually means a memory leak; restart that program now and then.'));
+  const top5 = ag.list.filter(o => o.ram > 0).sort((a, b) => b.ram - a.ram).slice(0, 5);
+  const ser = top5.map((o, k) => ({ label: o.name, color: '--k' + k, pts: [] }));
+  if (ag.src === 'hour') {
+    for (let i = 0; i < A.h.length; i++) { if (A.h[i] < r.start - 3599 || A.h[i] > r.end) continue; const k = top5.findIndex(o => o.name === A.names[A.a[i]]); if (k >= 0) ser[k].pts.push([A.h[i] + 1800, A.r[i]]); }
+  } else {
+    for (let i = r.i0; i < r.i1; i++) parseTop(D.Top_RAM[i]).forEach(([n, v]) => { const k = top5.findIndex(o => o.name === n); if (k >= 0) ser[k].pts.push([D.t[i], v]); });
+  }
+  lineChart(c5, ser, r, ag.src === 'hour' ? 2 * 3600 : GAP);
+}
+
+// 簡單折線圖（點自己帶時間）：ser=[{label,color,pts:[[t,MB]]}]
+function lineChart(card, ser, r, gap) {
+  const lg = document.createElement('div'); lg.className = 'legend';
+  ser.forEach(s => { const sp = document.createElement('span'); sp.innerHTML = '<i></i>'; sp.firstChild.style.background = css(s.color); sp.append(s.label); lg.appendChild(sp); });
+  card.appendChild(lg);
+  const wrap = document.createElement('div'); wrap.className = 'wrap'; const cv = document.createElement('canvas'); const tip = document.createElement('div'); tip.className = 'tip';
+  wrap.append(cv, tip); card.appendChild(wrap);
+  ser.forEach(s => s.pts.sort((a, b) => a[0] - b[0]));
+  const vmax = Math.max(1024, ...ser.map(s => s.pts.reduce((a, p) => Math.max(a, p[1]), 0)));
+  const ymax = Math.ceil(vmax / 1024) * 1024, pad = { l: 44, r: 10, t: 8, b: 22 };
+  let geo;
+  function draw(hx) {
+    const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+    cv.width = W * dpr; cv.height = H * dpr; const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    const x = t => pad.l + (t - r.start) / (r.end - r.start) * (W - pad.l - pad.r), y = v => pad.t + (1 - v / ymax) * (H - pad.t - pad.b);
+    geo = { W, x };
+    g.font = '11px Segoe UI, sans-serif'; g.fillStyle = css('--muted'); g.strokeStyle = css('--grid'); g.lineWidth = 1;
+    for (let k = 0; k <= 4; k++) { const v = ymax * k / 4, yy = Math.round(y(v)) + .5; g.beginPath(); g.moveTo(pad.l, yy); g.lineTo(W - pad.r, yy); g.stroke(); g.textAlign = 'right'; g.fillText((v / 1024).toFixed(v % 1024 ? 1 : 0) + 'G', pad.l - 6, yy + 4); }
+    g.textAlign = 'center';
+    for (let k = 0; k <= 6; k++) { const t = r.start + (r.end - r.start) * k / 6, d = new Date(t * 1000);
+      g.fillText(days <= 1 ? String(d.getUTCHours()).padStart(2, '0') + ':00' : (d.getUTCMonth() + 1) + '/' + d.getUTCDate(), Math.min(Math.max(x(t), pad.l + 14), W - pad.r - 14), H - 6); }
+    ser.forEach(s => { g.strokeStyle = css(s.color); g.lineWidth = 1.8; g.beginPath(); let prev = null;
+      s.pts.forEach(([t, v]) => { const xx = x(t), yy = y(v); if (prev === null || t - prev > gap) g.moveTo(xx, yy); else g.lineTo(xx, yy); prev = t; });
+      g.stroke(); });
+    if (hx !== undefined) { g.strokeStyle = css('--muted'); g.beginPath(); g.moveTo(hx + .5, pad.t); g.lineTo(hx + .5, H - pad.b); g.stroke(); }
+  }
+  draw();
+  cv.addEventListener('mousemove', e => {
+    const mx = e.clientX - cv.getBoundingClientRect().left; if (mx < pad.l) { tip.style.display = 'none'; draw(); return; }
+    const t = r.start + (mx - pad.l) / (geo.W - pad.l - pad.r) * (r.end - r.start);
+    const parts = [fmtTime(t)];
+    ser.forEach(s => { let best = null, bd = gap; s.pts.forEach(p => { const d = Math.abs(p[0] - t); if (d < bd) { bd = d; best = p; } }); parts.push(s.label + ': ' + (best ? fmtMB(best[1]) : '-')); });
+    tip.innerHTML = ''; parts.forEach((p, k) => { if (k) tip.appendChild(document.createElement('br')); tip.append(p); });
+    tip.style.display = 'block'; tip.style.left = Math.max(0, Math.min(mx + 12, geo.W - tip.offsetWidth - 4)) + 'px'; tip.style.top = '6px'; draw(mx);
+  });
+  cv.addEventListener('mouseleave', () => { tip.style.display = 'none'; draw(); });
+  window.addEventListener('resize', () => draw());
 }
 render();
 </script>

@@ -20,8 +20,12 @@ function Get-CpuRaw {
 $pa = Get-ProcSnapshot; $sw = [Diagnostics.Stopwatch]::StartNew()
 $ra = Get-CpuRaw; Start-Sleep -Seconds 1; $rb = Get-CpuRaw
 $pb = Get-ProcSnapshot; $sw.Stop()
-$topCpu = Get-TopCpu $pa $pb $sw.Elapsed.TotalSeconds
-$topRam = Get-TopRam $pb
+$cpuBy  = Get-CpuByApp $pa $pb $sw.Elapsed.TotalSeconds
+$ramBy  = Get-RamByApp $pb
+$topCpu = Format-Top $cpuBy 3 1
+$topRam = Format-Top $ramBy 3 1
+# 每小時所有程式統計（apps-YYYY-MM.csv）；出錯不能影響主記錄
+try { Update-AppHour $dir $cpuBy $ramBy (Get-Date) } catch { }
 $cpu = ''; $cpuPerf = ''
 $dt = $rb.T.Timestamp_Sys100NS - $ra.T.Timestamp_Sys100NS
 if ($dt -gt 0) { $cpu = [math]::Max(0, [math]::Round(100 * (1 - ($rb.T.PercentProcessorTime - $ra.T.PercentProcessorTime) / $dt))) }

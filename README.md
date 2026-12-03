@@ -13,7 +13,8 @@
 | 🔔 異常通知 | CPU／顯卡／SSD 過熱、CPU 被限速、記憶體快用完時跳 Windows 通知，附解決方法 |
 | 🐢 限速偵測 | 不靠溫度猜，直接看「CPU 在忙卻跑不快」，溫度讀不準的電腦也抓得到 |
 | 🔍 誰在吃效能 | 每分鐘記下最吃 CPU、最吃記憶體的前三名程式，通知直接點名「當時最吃 CPU：chrome 35%」 |
-| 📈 歷史圖表 | 24 小時／7 天／30 天的溫度、負載、記憶體圖表，滑鼠移上去看那一分鐘是誰在吃 |
+| 📈 歷史圖表 | 24 小時／7 天／30 天的溫度、負載、顯卡、記憶體圖表，滑鼠移上去看那一分鐘是誰在吃 |
+| 🗺️ 應用程式地圖 | 每小時統計所有程式用量：類別方塊圖、排行榜、時段熱圖、出事時誰在場、記憶體用量變化 |
 | 🖥️ 即時視窗 | 每 2 秒更新 CPU、效能、溫度、記憶體、硬碟、顯卡，以及最吃資源的程式 |
 | 🎯 依機型判斷 | 警戒線依這台電腦自己回報的降頻溫度自動決定，不用一套數字套所有電腦 |
 | 🌡️ 精準溫度（可選） | 加裝後讀 CPU 核心真實溫度（LibreHardwareMonitor＋PawnIO 驅動），預設不裝 |
@@ -48,7 +49,7 @@
 
 - 所有記錄只存在 `使用者資料夾\RigDoc\logs`，不上傳任何地方
 - 唯一的連網：每天讀一次 GitHub 上的版本號檔，有新版只提醒、不自動下載
-- 記錄內容：溫度、負載、可用記憶體、電源狀態、硬體型號、每分鐘前三名的**程式名稱**；不記視窗標題、檔案、網址或帳號
+- 記錄內容：溫度、負載、可用記憶體、電源狀態、硬體型號、每分鐘前三名與每小時各程式用量的**程式名稱**；不記視窗標題、檔案、網址或帳號
 
 ## 解除安裝
 
@@ -68,6 +69,7 @@ Free and open source (MIT). Your data never leaves your PC. Windows 10/11; the i
 - **Throttling detection** based on "busy but slow", so it works even where temperature readings are unreliable
 - **Who is using it**: the top 3 CPU and memory users are logged every minute and named in notifications
 - **History charts** (24 h / 7 days / 30 days) with the top programs at each minute on hover
+- **Program map**: hourly usage of all programs as a category treemap, rankings, hour-of-day heatmap, who was running during incidents, and memory growth
 - **Live window** updated every 2 seconds
 - **Per-machine limits** taken from the throttling temperatures your PC reports
 - **Optional precise CPU core temperature** (LibreHardwareMonitor + PawnIO driver), off by default
