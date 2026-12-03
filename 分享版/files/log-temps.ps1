@@ -5,8 +5,20 @@ $dir  = Join-Path $PSScriptRoot 'logs'
 if (-not (Test-Path $dir)) { New-Item -ItemType Directory $dir | Out-Null }
 $file = Join-Path $dir ("temps-{0:yyyy-MM}.csv" -f (Get-Date))
 
-# SSD 溫度（需管理員 / SYSTEM）：有多顆硬碟時取目前最熱的那顆
-$ssd = @(Get-PhysicalDisk | Get-StorageReliabilityCounter | Where-Object { $_.Temperature -gt 0 }) |
+# 睡眠（現代待命，蓋上螢幕或按睡眠）時 Windows 仍會跑排程，每分鐘記一次會讓電腦一直醒來、在包包裡多耗電。
+# 待命中改成每 10 分鐘記一次（還是看得到「放包包裡發燙」），其他分鐘馬上結束。
+# 判斷方式：系統記錄最近一筆是「進入現代待命」（Kernel-Power 506）而不是「結束現代待命」（507）
+$standby = $false
+$pw = Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-Power'; Id = 506, 507 } -MaxEvents 1 -ErrorAction SilentlyContinue
+if ($pw -and $pw.Id -eq 506) {
+    $standby = $true
+    if ((Get-Date).Minute % 10 -ne 0) { exit }
+}
+
+# SSD 溫度（需管理員 / SYSTEM）：有多顆硬碟時取目前最熱的那顆。
+# 不查 USB 外接硬碟和傳統硬碟（HDD）：讀溫度會讓已經停轉省電的硬碟重新轉起來，每分鐘一次就永遠停不下來
+$ssd = @(Get-PhysicalDisk | Where-Object { $_.BusType -ne 'USB' -and $_.MediaType -ne 'HDD' } |
+         Get-StorageReliabilityCounter | Where-Object { $_.Temperature -gt 0 }) |
        Sort-Object Temperature -Descending | Select-Object -First 1
 
 # CPU 負載與 CPU 效能 %：讀兩次原始計數器、間隔 1 秒算差值（同 summary.ps1 的做法）。
@@ -17,9 +29,14 @@ function Get-CpuRaw {
 }
 # 同一秒也抓兩次程式清單，算「誰在吃 CPU」（見 top-procs.ps1）
 . (Join-Path $PSScriptRoot 'top-procs.ps1')
+. (Join-Path $PSScriptRoot 'gpu-state.ps1')
+$hasNv = Test-Path 'C:\Windows\System32\nvidia-smi.exe'
+# 內顯 3D 負載也在同一秒裡量（見 gpu-state.ps1 Get-GpuLoad）；NVIDIA 用 nvidia-smi，不需要
+$ga = if (-not $hasNv) { Get-GpuEngineRaw }
 $pa = Get-ProcSnapshot; $sw = [Diagnostics.Stopwatch]::StartNew()
 $ra = Get-CpuRaw; Start-Sleep -Seconds 1; $rb = Get-CpuRaw
 $pb = Get-ProcSnapshot; $sw.Stop()
+$gb = if (-not $hasNv) { Get-GpuEngineRaw }
 $cpuBy  = Get-CpuByApp $pa $pb $sw.Elapsed.TotalSeconds
 $ramBy  = Get-RamByApp $pb
 $topCpu = Format-Top $cpuBy 3 1
@@ -48,10 +65,8 @@ if ($bs) {
 # GPU_State 記下這一筆的狀況：on＝有查、sleep＝獨顯休眠沒查、battery＝用電池沒查、igpu＝沒有 NVIDIA（內顯）
 $gT = ''; $gU = ''; $gW = ''
 $smi = 'C:\Windows\System32\nvidia-smi.exe'
-$hasNv = Test-Path $smi
 $gpuState = 'igpu'
 if ($hasNv) {
-    . (Join-Path $PSScriptRoot 'gpu-state.ps1')
     $nvPower = Get-NvidiaPower (Get-NvidiaIds)
     if ($ac -ne 1) { $gpuState = 'battery' }
     elseif ($nvPower -eq 'sleep') { $gpuState = 'sleep' }
@@ -75,12 +90,11 @@ $l = $tzs | Where-Object { $_.PercentPassiveLimit -gt 0 } | Measure-Object Perce
 if ($l.Count) { $tzLimit = $l.Minimum }
 
 # 非 NVIDIA（例：Intel Arc 內顯）：Windows 不提供內顯獨立溫度，GPU_C 沿用上面的溫度區（內顯與 CPU 同一顆晶片）
-# ＋內顯 3D 負載；內顯不會有喚醒獨顯的耗電問題，電池時也記
+# ＋內顯 3D 負載（上面那 1 秒的平均）；內顯不會有喚醒獨顯的耗電問題，電池時也記
 if (-not $hasNv) {
     $gT = $cpuT
-    $u = (Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine |
-          Where-Object Name -like '*engtype_3D' | Measure-Object UtilizationPercentage -Sum).Sum
-    $gU = [math]::Min(100, [int]$u)
+    $u = Get-GpuLoad $ga $gb
+    $gU = if ($null -ne $u) { $u } else { '' }
 }
 
 # 機型資料（給 alert-check.ps1 依機型訂警戒線）：一天更新一次。

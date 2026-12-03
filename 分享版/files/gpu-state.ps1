@@ -16,3 +16,29 @@ function Get-NvidiaPower([string[]]$ids) {
     }
     if (-not $states) { '' } elseif ($states -contains 1) { 'on' } else { 'sleep' }
 }
+
+# ===== 內顯（或任何顯卡）3D 負載 =====
+# 不用「格式化」計數器（Win32_PerfFormattedData_…GPUEngine）：它只看查詢當下極短的一瞬間，
+# 偶爾會跳出假的 100%（例：2026-12-03 現代待命中 CPU 7% 卻記到顯卡 100%）。
+# 改讀原始計數器：每個程序在 3D 引擎上累計跑了多久（RunningTime，100 奈秒為單位），兩次相減 ÷ 經過時間＝這段時間的平均負載。
+function Get-GpuEngineRaw {
+    $h = @{}
+    foreach ($e in (Get-CimInstance Win32_PerfRawData_GPUPerformanceCounters_GPUEngine -ErrorAction SilentlyContinue | Where-Object Name -like '*engtype_3D')) {
+        $h[$e.Name] = @([double]$e.RunningTime, [double]$e.Timestamp_Sys100NS)
+    }
+    $h
+}
+# 兩次 Get-GpuEngineRaw 之間的 3D 負載 %：同一張顯卡（luid）上各程序加總，有兩張就取比較忙的那張；讀不到回 $null
+function Get-GpuLoad($before, $after) {
+    if (-not $before -or -not $after -or -not $after.Count) { return $null }
+    $by = @{}
+    foreach ($k in $after.Keys) {
+        if (-not $before.ContainsKey($k)) { continue }   # 這段時間才開的程序沒有起點，略過
+        $dt = $after[$k][1] - $before[$k][1]; $d = $after[$k][0] - $before[$k][0]
+        if ($dt -le 0 -or $d -lt 0) { continue }
+        $gpu = if ($k -match 'luid_(\w+?_\w+?)_phys') { $Matches[1] } else { '-' }
+        $by[$gpu] += $d / $dt * 100
+    }
+    if (-not $by.Count) { return 0 }
+    [int][math]::Min(100, [math]::Round(($by.Values | Measure-Object -Maximum).Maximum))
+}

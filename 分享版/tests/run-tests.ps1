@@ -188,7 +188,12 @@ try {
     Check '新的一筆有最吃記憶體的程式' ($r[17] -match '^[^|:]+:\d+(\|[^|:]+:\d+){0,2}$') $lines[-1]
     $expState = if (Test-Path 'C:\Windows\System32\nvidia-smi.exe') { '^(on|sleep|battery)$' } else { '^igpu$' }
     Check '新的一筆有記顯卡狀態 GPU_State' ($r[15] -match $expState) $lines[-1]
+    if ($r[15] -eq 'igpu') { Check '內顯負載是 0～100 的整數（原始計數器算的）' ($r[5] -match '^\d+$' -and [int]$r[5] -le 100) $lines[-1] }
     . (Join-Path $src 'gpu-state.ps1')
+    Check '顯卡負載：沒有起點資料回 null、空資料回 0' (($null -eq (Get-GpuLoad $null @{ x = @(1.0, 1.0) })) -and ((Get-GpuLoad @{} @{ x = @(1.0, 1.0) }) -eq 0)) ''
+    $g1 = @{ 'pid_1_luid_0x0_0x1_phys_0_eng_0_engtype_3D' = @(0.0, 0.0); 'pid_2_luid_0x0_0x1_phys_0_eng_0_engtype_3D' = @(0.0, 0.0) }
+    $g2 = @{ 'pid_1_luid_0x0_0x1_phys_0_eng_0_engtype_3D' = @(3e6, 1e7); 'pid_2_luid_0x0_0x1_phys_0_eng_0_engtype_3D' = @(2e6, 1e7) }
+    Check '顯卡負載：同一張卡各程序加總（30%+20%=50%）' ((Get-GpuLoad $g1 $g2) -eq 50) (Get-GpuLoad $g1 $g2)
     Check '獨顯電源狀態判斷：沒有 NVIDIA 回空字串' ((Get-NvidiaPower @()) -eq '') ''
     Check '機型檔有寫出' (Test-Path (Join-Path $logs 'machine-profile.json'))
     Check '沒有殘留 .tmp 檔' (-not (Get-ChildItem $logs -Filter '*.tmp'))
@@ -224,7 +229,7 @@ try {
         Check '圖表帶元凶資料' ($h -match '"Top_CPU":\["chrome:40\|Code:15"') ''
         Check '圖表帶每小時程式統計' ($h -match '"apps":\{"names":\["backupsvc"\]') ''
         Check '圖表有顯卡圖與功耗欄' (($h -match '"GPU_W"') -and ($h -match "T\('顯卡', 'GPU'\)")) ''
-        Check '圖表有應用程式區（地圖、排行、熱圖、出事、記憶體）' (($h -match 'function apps\(') -and ($h -match 'squarify') -and ($h -match '出事時誰在場')) ''
+        Check '圖表有應用程式區（地圖、排行、熱圖、出事、記憶體）' (($h -match 'function apps\(') -and ($h -match 'mm-root') -and ($h -match '出事時誰在場')) ''
         Check '圖表不依賴外部 CDN' (-not ($h -match '<script[^>]+src=')) ''
     }
 } finally {
