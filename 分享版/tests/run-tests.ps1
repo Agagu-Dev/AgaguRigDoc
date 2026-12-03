@@ -126,6 +126,22 @@ try {
     $tr = Get-TopRam @([pscustomobject]@{ Id = 1; ProcessName = 'a,b|c'; WorkingSet64 = 100MB })
     Check '程式名稱去掉逗號和分隔符號' ($tr -eq 'abc:100') $tr
 
+    Write-Host '== 每小時所有程式統計 =='
+    $ad = Join-Path $tmp 'apps-test'; New-Item -ItemType Directory $ad | Out-Null
+    $h0 = (Get-Date).Date.AddHours(10)
+    Update-AppHour $ad @{ chrome = 30.0; tiny = 0.0 } @{ chrome = 2000.0; tiny = 5.0; bg = 300.0 } $h0.AddMinutes(5)
+    Update-AppHour $ad @{ chrome = 10.0 } @{ chrome = 3000.0; bg = 300.0 } $h0.AddMinutes(6)
+    $st = Get-Content (Join-Path $ad 'apps-hour.json') -Raw | ConvertFrom-Json
+    Check '同一小時累加（2 分鐘）' ($st.Minutes -eq 2 -and -not $st.Apps.tiny) ($st | ConvertTo-Json -Compress -Depth 4)
+    Update-AppHour $ad @{ chrome = 5.0 } @{ chrome = 1000.0 } $h0.AddHours(1)
+    $af = Join-Path $ad ('apps-{0:yyyy-MM}.csv' -f $h0)
+    $ar = @(if (Test-Path $af) { Import-Csv $af })
+    $ch = $ar | Where-Object App -eq 'chrome'
+    Check '換小時寫進月檔：chrome 平均 20%、最高 30%、記憶體平均 2500 MB' ($ch -and $ch.CpuAvg -eq '20' -and $ch.CpuMax -eq '30' -and $ch.RamAvgMB -eq '2500' -and $ch.Logged -eq '2') ($ar | ConvertTo-Csv -NoTypeInformation | Out-String)
+    Check '背景程式 300 MB 也有記（不只前三名）' (@($ar | Where-Object App -eq 'bg').Count -eq 1) ''
+    $st = Get-Content (Join-Path $ad 'apps-hour.json') -Raw | ConvertFrom-Json
+    Check '新的小時重新累計' ($st.Minutes -eq 1 -and $st.Hour -eq $h0.AddHours(1).ToString('yyyy-MM-dd HH:00')) ($st | ConvertTo-Json -Compress -Depth 4)
+
     Write-Host '== 精準溫度（CPU_Core 欄）=='
     Reset-State; Set-Rows '40,84,80,60,5,,1,100,8000,60,150,100,98,2'
     $o = Run 'Check'; Check '核心離 TjMax 2°C → 報核心過熱' ($o -match 'TOAST: CPU 核心過熱') ($o -join ' / ')
@@ -145,6 +161,7 @@ try {
     Reset-State; Set-Rows $normal
     $old = Join-Path $logs 'temps-2020-01.csv'; Save $old "$hdr`r`n"
     $keep = Join-Path $logs ('temps-{0:yyyy-MM}.csv' -f (Get-Date).AddMonths(-5)); Save $keep "$hdr`r`n"
+    $oldApps = Join-Path $logs 'apps-2020-01.csv'; Save $oldApps "Hour,App`r`n"
     Remove-Item (Join-Path $logs 'daily-report.txt') -ErrorAction SilentlyContinue
     $o = Run 'Daily'
     $rep = [IO.File]::ReadAllText((Join-Path $logs 'daily-report.txt'), [Text.Encoding]::UTF8)
@@ -154,6 +171,7 @@ try {
     Check '每日報告日期（22:00 前算前一天）' ($rep -match ('===== {0:yyyy-MM-dd} ' -f $expectDay)) $rep
     Check '超過 6 個月的記錄被刪除' (-not (Test-Path $old))
     Check '5 個月前的記錄保留' (Test-Path $keep)
+    Check '超過 6 個月的程式統計也刪除' (-not (Test-Path $oldApps))
     Check '有新版 → 通知' ($o -match 'TOAST: 機醫 RigDoc 有新版 9.9.9') ($o -join ' / ')
     $o = Run 'Daily'; Check '同一版只提醒一次' (-not ($o -match '有新版')) ($o -join ' / ')
 
@@ -187,10 +205,16 @@ try {
     Set-Rows '40,84,80,60,5,,1,100,8000,60,150,100,,,igpu,chrome:40|Code:15,chrome:3000' 5
     $s2 = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $summary -LogDir $logs -Hours 2 -NoLive 2>&1 | ForEach-Object { "$_" })
     Check '摘要列出 CPU 忙時的元凶' (($s2 -match '忙（≥50%）的 5 分鐘：chrome 平均 40%（上榜 5 次）') -as [bool]) ($s2 -join ' / ')
+    Save (Join-Path $logs ('apps-{0:yyyy-MM}.csv' -f (Get-Date))) ("Hour,App,Seen,Logged,CpuAvg,CpuMax,RamAvgMB,RamMaxMB`r`n" +
+        ('{0:yyyy-MM-dd HH}:00,backupsvc,60,60,3.5,12,450,600' -f (Get-Date).AddHours(-1)) + "`r`n")
+    $s3 = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $summary -LogDir $logs -Hours 2 -NoLive 2>&1 | ForEach-Object { "$_" })
+    Check '摘要列出每小時統計的程式排行' (($s3 -match '^CPU 前 10：backupsvc 3\.5%（最高 12%）') -as [bool]) ($s3 -join ' / ')
     Check '摘要說明獨顯休眠沒查' (($s -match '休眠沒查 3 筆') -as [bool]) ($s -join ' / ')
 
     Write-Host '== 歷史圖表 =='
     Set-Rows '40,84,80,60,5,,1,100,8000,60,22,100,75,25,igpu,chrome:40|Code:15,chrome:3000' 30
+    Save (Join-Path $logs ('apps-{0:yyyy-MM}.csv' -f (Get-Date))) ("Hour,App,Seen,Logged,CpuAvg,CpuMax,RamAvgMB,RamMaxMB`r`n" +
+        ('{0:yyyy-MM-dd HH}:00,backupsvc,60,60,3.5,12,450,600' -f (Get-Date).AddHours(-1)) + "`r`n")
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $tmp 'report.ps1') -NoOpen 2>&1 | Out-Null
     $html = Join-Path $logs 'report.html'
     Check '產生 report.html' (Test-Path $html)
@@ -198,6 +222,9 @@ try {
         $h = [IO.File]::ReadAllText($html, [Text.Encoding]::UTF8)
         Check '圖表帶資料與核心溫度欄' (($h -match '"CPU_Core"') -and ($h -match '"CPU_Perf"')) ($h.Substring(0, [math]::Min(300, $h.Length)))
         Check '圖表帶元凶資料' ($h -match '"Top_CPU":\["chrome:40\|Code:15"') ''
+        Check '圖表帶每小時程式統計' ($h -match '"apps":\{"names":\["backupsvc"\]') ''
+        Check '圖表有顯卡圖與功耗欄' (($h -match '"GPU_W"') -and ($h -match "T\('顯卡', 'GPU'\)")) ''
+        Check '圖表有應用程式區（地圖、排行、熱圖、出事、記憶體）' (($h -match 'function apps\(') -and ($h -match 'squarify') -and ($h -match '出事時誰在場')) ''
         Check '圖表不依賴外部 CDN' (-not ($h -match '<script[^>]+src=')) ''
     }
 } finally {

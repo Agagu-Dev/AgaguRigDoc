@@ -128,6 +128,29 @@ if ($n) {
         if ($hi) { 'CPU 負載最高時刻 ' + (($hi | ForEach-Object { "$($_.Time.Substring(5,11)) 負載$($_.CPU_Load)%（$($_.Top_CPU -replace '\|', ' ' -replace ':(\d+)', ' ${1}%')）" }) -join '  ') }
     }
 
+    # 每小時所有程式統計（apps-YYYY-MM.csv，1.0.3 起）：不只前三名，排第四名以後的背景程式也看得到
+    $appRows = @(Get-ChildItem $LogDir -Filter 'apps-*.csv' | Sort-Object Name | ForEach-Object { Import-Csv $_.FullName } |
+                 Where-Object { $_.Hour -and [datetime]$_.Hour -ge $since.AddHours(-1) })
+    if ($appRows.Count) {
+        $mins = ($appRows | Group-Object Hour | ForEach-Object { [int]$_.Group[0].Logged } | Measure-Object -Sum).Sum
+        $agg = $appRows | Group-Object App | ForEach-Object {
+            $g = $_.Group
+            [pscustomobject]@{
+                Name   = $_.Name
+                Cpu    = ($g | ForEach-Object { [double]$_.CpuAvg * [int]$_.Logged } | Measure-Object -Sum).Sum / [math]::Max(1, $mins)
+                CpuMax = ($g | ForEach-Object { [double]$_.CpuMax } | Measure-Object -Maximum).Maximum
+                Ram    = ($g | ForEach-Object { [double]$_.RamAvgMB } | Measure-Object -Average).Average
+                RamMax = ($g | ForEach-Object { [double]$_.RamMaxMB } | Measure-Object -Maximum).Maximum
+                Hours  = $g.Count
+            }
+        }
+        ''
+        "-- 所有程式用量（每小時統計，$(@($appRows | Group-Object Hour).Count) 小時；CPU 是整段平均佔整顆 CPU，記憶體是開著時的平均）--"
+        'CPU 前 10：' + (($agg | Sort-Object Cpu -Descending | Select-Object -First 10 | ForEach-Object { '{0} {1:N1}%（最高 {2:N0}%）' -f $_.Name, $_.Cpu, $_.CpuMax }) -join '、')
+        '記憶體前 10：' + (($agg | Sort-Object Ram -Descending | Select-Object -First 10 | ForEach-Object {
+            $v = if ($_.Ram -ge 1024) { '{0:N1} GB' -f ($_.Ram / 1024) } else { '{0:N0} MB' -f $_.Ram }; '{0} {1}（開 {2} 小時）' -f $_.Name, $v, $_.Hours }) -join '、')
+    }
+
     if ($Hours -le 72) {
         ''
         '-- 每小時平均（時段｜筆數｜CPU溫｜顯卡溫｜SSD溫｜CPU負載｜顯卡負載｜可用RAM最低）--'
