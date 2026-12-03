@@ -110,12 +110,16 @@ h2.sec { font-size:17px; margin:26px 0 10px; }
 .seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; margin-bottom:8px; }
 .seg button { border:0; background:var(--card); color:var(--fg); padding:4px 12px; font:inherit; font-size:13px; cursor:pointer; }
 .seg button.on { background:var(--fg); color:var(--bg); }
-.tm { position:relative; height:360px; border-radius:8px; overflow:hidden; }
-.tm .cat { position:absolute; box-sizing:border-box; border:2px solid var(--card); border-radius:6px; overflow:hidden; }
-.tm .cat > b { position:absolute; left:6px; top:3px; font-size:12px; color:#fff; text-shadow:0 1px 2px rgba(0,0,0,.4); white-space:nowrap; z-index:1; }
-.tm .app { position:absolute; box-sizing:border-box; border:1px solid rgba(255,255,255,.35); color:#fff; font-size:12px; padding:3px 5px; overflow:hidden; line-height:1.25; text-shadow:0 1px 2px rgba(0,0,0,.35); }
-.tm .app small { display:block; opacity:.85; font-size:11px; }
-.cols2 { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:14px; }
+.mm { overflow-x:auto; }
+.mm svg { display:block; font-family:inherit; }
+.mm .mm-root { fill:var(--fg); }
+.mm .mm-rt { fill:var(--bg); font-size:13px; font-weight:600; }
+.mm .mm-rv { fill:var(--bg); font-size:12px; opacity:.8; }
+.mm .mm-cat { fill:#fff; font-size:13px; font-weight:600; }
+.mm .mm-app { fill:var(--fg); font-size:13px; }
+.mm .mm-more { fill:var(--muted); font-size:13px; font-style:italic; }
+.mm .mm-val { fill:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
+.mm g:hover text { font-weight:600; }.cols2 { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:14px; }
 .rank { display:grid; grid-template-columns:minmax(80px,30%) 1fr auto; gap:4px 8px; align-items:center; font-size:13px; }
 .rank .n { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .rank .b { height:10px; border-radius:5px; background:var(--grid); overflow:hidden; }
@@ -370,23 +374,6 @@ function appAgg(r) {
   return { list, mins, src };
 }
 
-// 方塊圖排版（squarified treemap）：items=[{v}]，回傳每個的 x,y,w,h
-function squarify(items, x, y, w, h) {
-  const out = [], total = items.reduce((s, it) => s + it.v, 0);
-  if (!total || w <= 0 || h <= 0) return out;
-  const k = w * h / total; let rest = items.filter(it => it.v > 0).map(it => ({ it, a: it.v * k }));
-  const worst = (row, side) => { const s = row.reduce((p, c) => p + c.a, 0); let mx = 0, mn = Infinity; row.forEach(c => { mx = Math.max(mx, c.a); mn = Math.min(mn, c.a); }); return Math.max(side * side * mx / (s * s), s * s / (side * side * mn)); };
-  while (rest.length) {
-    const side = Math.min(w, h); let row = [rest[0]], i = 1;
-    while (i < rest.length && worst(row.concat(rest[i]), side) <= worst(row, side)) { row.push(rest[i]); i++; }
-    rest = rest.slice(i);
-    const s = row.reduce((p, c) => p + c.a, 0);
-    if (w >= h) { const cw = s / h; let yy = y; row.forEach(c => { const ch = c.a / cw; out.push({ it: c.it, x, y: yy, w: cw, h: ch }); yy += ch; }); x += cw; w -= cw; }
-    else { const ch = s / w; let xx = x; row.forEach(c => { const cw = c.a / ch; out.push({ it: c.it, x: xx, y, w: cw, h: ch }); xx += cw; }); y += ch; h -= ch; }
-  }
-  return out;
-}
-
 function card(title, note) {
   const c = document.createElement('div'); c.className = 'card';
   c.innerHTML = '<h2></h2><div class="note"></div>';
@@ -408,42 +395,64 @@ function apps(r) {
     e.textContent = T('這段時間還沒有程式用量記錄（1.0.2 之前的記錄沒有這項）。', 'No program usage recorded in this period (records before 1.0.2 do not have it).');
     document.getElementById('charts').appendChild(e); return; }
 
-  // 1) 應用程式地圖：類別 → 程式，面積＝用量
-  const c1 = card(T('應用程式地圖', 'Program map'), T('大方塊是類別、小方塊是程式，面積越大吃越多。滑鼠移上去看數字。', 'Big blocks are categories, small blocks are programs; bigger means more usage. Hover for numbers.'));
+  // 1) 應用程式地圖（樹狀心智圖）：這台電腦 → 類別 → 程式，線越粗吃越多
+  const c1 = card(T('應用程式地圖', 'Program map'),
+    T('左邊是整台電腦，往右分成類別、再分成程式；線越粗＝吃越多。每類只列前 4 名，其餘合成「其他 N 個」，滑鼠移上去看是哪些。',
+      'The whole PC on the left, split into categories, then programs; thicker line = more usage. Top 4 per category, the rest grouped as "N more" (hover to see them).'));
   const seg = document.createElement('div'); seg.className = 'seg';
   [['cpu', 'CPU'], ['ram', T('記憶體', 'Memory')]].forEach(([k, lab]) => { const b = document.createElement('button'); b.textContent = lab; b.className = tmMode === k ? 'on' : '';
     b.onclick = () => { tmMode = k; const sy = window.scrollY; render(); window.scrollTo(0, sy); }; seg.appendChild(b); });
   c1.appendChild(seg);
-  const tm = document.createElement('div'); tm.className = 'tm'; c1.appendChild(tm);
+  const mm = document.createElement('div'); mm.className = 'mm'; c1.appendChild(mm);
   const val = o => tmMode === 'cpu' ? o.cpu : o.ram;
-  const fmtV = o => tmMode === 'cpu' ? o.cpu.toFixed(1) + '%' : fmtMB(o.ram);
+  const fmtN = v => tmMode === 'cpu' ? v.toFixed(1) + '%' : fmtMB(v);
   const cats = new Map();
   ag.list.filter(o => val(o) > 0).forEach(o => { if (!cats.has(o.cat)) cats.set(o.cat, []); cats.get(o.cat).push(o); });
-  const catItems = [...cats.entries()].map(([c, l]) => ({ c, l: l.sort((a, b) => val(b) - val(a)), v: l.reduce((s, o) => s + val(o), 0) })).sort((a, b) => b.v - a.v);
+  const total = ag.list.reduce((s, o) => s + val(o), 0);
+  const groups = [...cats.entries()].map(([c, l]) => {
+    l.sort((a, b) => val(b) - val(a));
+    const kids = l.slice(0, 4).map(o => ({ name: o.name, v: val(o), tip: o.name + '  ' + fmtN(val(o)) + (tmMode === 'cpu' ? T('（最高 ', ' (peak ') + o.cpuMax + '%）' : T('（最高 ', ' (peak ') + fmtMB(o.ramMax) + '）') }));
+    const rest = l.slice(4);
+    if (rest.length) kids.push({ name: T('其他 ' + rest.length + ' 個', rest.length + ' more'), v: rest.reduce((s, o) => s + val(o), 0), more: true,
+      tip: rest.map(o => o.name + '  ' + fmtN(val(o))).join('\n') });
+    return { c, v: l.reduce((s, o) => s + val(o), 0), kids };
+  }).sort((a, b) => b.v - a.v);
   requestAnimationFrame(() => {
-    const W = tm.clientWidth, H = tm.clientHeight;
-    squarify(catItems, 0, 0, W, H).forEach(cr => {
-      const d = document.createElement('div'); d.className = 'cat';
-      Object.assign(d.style, { left: cr.x + 'px', top: cr.y + 'px', width: cr.w + 'px', height: cr.h + 'px', background: catColor(cr.it.c) });
-      d.title = cr.it.c + '  ' + (tmMode === 'cpu' ? cr.it.v.toFixed(1) + '%' : fmtMB(cr.it.v));
-      const head = cr.h > 46 && cr.w > 60 ? 18 : 0;
-      if (head) { const b = document.createElement('b'); b.textContent = cr.it.c; d.appendChild(b); }
-      // 小程式太多時合併成「其他 N 個」，方塊才不會碎成一堆細條
-      let apps = cr.it.l; const tot = cr.it.v;
-      const big = apps.filter(o => val(o) >= tot * 0.04).slice(0, 12), small = apps.filter(o => !big.includes(o));
-      if (small.length) big.push({ name: T('其他 ', '') + small.length + T(' 個', ' more'), cat: cr.it.c, cpu: small.reduce((s, o) => s + o.cpu, 0), ram: small.reduce((s, o) => s + o.ram, 0), merged: small });
-      squarify(big.map(o => ({ o, v: val(o) })), 0, head, cr.w - 4, cr.h - 4 - head).forEach(ar => {
-        const a = document.createElement('div'); a.className = 'app';
-        Object.assign(a.style, { left: ar.x + 'px', top: ar.y + 'px', width: ar.w + 'px', height: ar.h + 'px' });
-        const o = ar.it.o;
-        a.title = o.merged ? o.merged.map(m => m.name + '  ' + fmtV(m)).join('\n') : o.name + '  ' + fmtV(o) + (tmMode === 'cpu' ? T('（最高 ', ' (peak ') + o.cpuMax + '%）' : T('（最高 ', ' (peak ') + fmtMB(o.ramMax) + '）');
-        if (ar.w > 44 && ar.h > 18) { a.textContent = o.name; if (ar.h > 34) { const s = document.createElement('small'); s.textContent = fmtV(o); a.appendChild(s); } }
-        d.appendChild(a);
+    const W = Math.max(560, mm.clientWidth), rowH = 30, padY = 8;
+    const leaves = groups.reduce((s, g) => s + g.kids.length, 0) + (groups.length - 1) * 0.4;   // 類別之間多留一點空
+    const H = Math.max(120, Math.round(leaves * rowH + padY * 2));
+    const rootW = 120, catX = Math.round(W * 0.27), catW = 150, appX = Math.round(W * 0.58);
+    const lw = v => Math.max(1.5, Math.min(30, v / total * 34));
+    // 程式名稱後面接數字和一條小長條（長度跟最大的那支比），右邊空間才不會空著
+    const valX = appX + 230, barW = W - valX - 20, maxLeaf = Math.max(...groups.flatMap(g => g.kids.map(k => k.v)));
+    const esc = s => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
+    const curve = (x1, y1, x2, y2, w, col) => { const mx = (x1 + x2) / 2;
+      return '<path d="M' + x1 + ' ' + y1 + 'C' + mx + ' ' + y1 + ' ' + mx + ' ' + y2 + ' ' + x2 + ' ' + y2 + '" stroke="' + col + '" stroke-width="' + w.toFixed(1) + '" fill="none" stroke-opacity=".45" stroke-linecap="round"/>'; };
+    let links = '', nodes = '', y = padY;
+    const rootY = H / 2;
+    groups.forEach(g => {
+      const col = catColor(g.c), y0 = y;
+      g.kids.forEach(k => {
+        const ky = y + rowH / 2; k.y = ky;
+        nodes += '<g><title>' + esc(k.tip) + '</title><circle cx="' + appX + '" cy="' + ky + '" r="4.5" fill="' + col + '"' + (k.more ? ' fill-opacity=".45"' : '') + '/>' +
+          '<text x="' + (appX + 12) + '" y="' + (ky + 4.5) + '" class="' + (k.more ? 'mm-more' : 'mm-app') + '">' + esc(k.name) + '</text>' +
+          '<text x="' + valX + '" y="' + (ky + 4.5) + '" class="mm-val" text-anchor="end">' + fmtN(k.v) + '</text>' +
+          (barW > 30 ? '<rect x="' + (valX + 10) + '" y="' + (ky - 4) + '" width="' + Math.max(2, k.v / maxLeaf * barW).toFixed(1) + '" height="8" rx="4" fill="' + col + '" fill-opacity=".55"/>' : '') + '</g>';
+        y += rowH;
       });
-      tm.appendChild(d);
+      g.y = (y0 + y) / 2; y += rowH * 0.4;
+      g.kids.forEach(k => { links += curve(catX + catW, g.y, appX - 6, k.y, lw(k.v), col); });
+      links += curve(rootW, rootY, catX, g.y, lw(g.v), col);
+      nodes += '<g><title>' + esc(g.c + '  ' + fmtN(g.v) + T('（佔 ', ' (') + Math.round(g.v / total * 100) + '%）') + '</title>' +
+        '<rect x="' + catX + '" y="' + (g.y - 14) + '" width="' + catW + '" height="28" rx="14" fill="' + col + '"/>' +
+        '<text x="' + (catX + 12) + '" y="' + (g.y + 4.5) + '" class="mm-cat">' + esc(g.c) + '</text>' +
+        '<text x="' + (catX + catW - 12) + '" y="' + (g.y + 4.5) + '" class="mm-cat" text-anchor="end">' + Math.round(g.v / total * 100) + '%</text></g>';
     });
+    nodes += '<g><title>' + esc(T('所有程式合計 ', 'All programs ') + fmtN(total)) + '</title><rect x="0" y="' + (rootY - 22) + '" width="' + rootW + '" height="44" rx="12" class="mm-root"/>' +
+      '<text x="' + (rootW / 2) + '" y="' + (rootY - 3) + '" class="mm-rt" text-anchor="middle">' + T('這台電腦', 'This PC') + '</text>' +
+      '<text x="' + (rootW / 2) + '" y="' + (rootY + 14) + '" class="mm-rv" text-anchor="middle">' + fmtN(total) + '</text></g>';
+    mm.innerHTML = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '">' + links + nodes + '</svg>';
   });
-
   // 2) 排行榜
   const c2 = card(T('排行榜', 'Rankings'), T('這段時間平均：CPU 是佔整顆 CPU 的 %，記憶體是平均佔用（沒開的時候算 0）。', 'Average over the period: CPU is the share of the whole CPU, memory is average use (0 while not running).'));
   const g2 = document.createElement('div'); g2.className = 'cols2'; c2.appendChild(g2);
