@@ -36,7 +36,10 @@ RigDoc\lang.txt containing en or zh.
   window lists the current top 5. Usage of all programs is also summarized every hour
   (logs\apps-YYYY-MM.csv), so background programs below 3rd place show up too; only programs with
   noticeable usage are kept, about 1-2 MB per month.
-- Daily report: written to logs\daily-report.txt at 22:00; notifies only when something is wrong
+- Scheduled report: by default at 22:00 covering the previous 24 hours, written to logs\daily-report.txt;
+  notifies only when something is wrong (written at the next start-up if the PC was off). To change the time,
+  get two a day (e.g. 10:00, 22:00, 12 hours each) or a notification for every report, edit RigDoc\settings.txt
+- In standby a record is taken every 10 minutes, so overheating in a bag is still reported (at the first check after waking)
 - Update notice: checks GitHub once a day and notifies you of a new version (never downloads or installs anything)
 - Records older than 6 months are deleted automatically
 

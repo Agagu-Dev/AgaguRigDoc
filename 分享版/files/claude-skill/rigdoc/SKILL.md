@@ -41,7 +41,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<這個 skill 的資料夾>
 
 **每小時所有程式統計**（1.0.3 起）：`logs\apps-YYYY-MM.csv`，一小時一支程式一行，欄位 `Hour,App,Seen,Logged,CpuAvg,CpuMax,RamAvgMB,RamMaxMB`（Seen＝這小時出現幾分鐘、Logged＝記了幾分鐘；CpuAvg 以 Logged 平均、RamAvgMB 以 Seen 平均＝開著時平均吃多少）。只留有份量的程式。不只前三名，長期看「哪支背景程式一直在吃」用這個；摘要「所有程式用量」那段已整理好。本小時還在累計的在 `logs\apps-hour.json`。
 
-同資料夾還有：`alerts.log`（跳過的通知與完整解法）、`daily-report.txt`（每天 22:00 的統計）。
+同資料夾還有：`alerts.log`（跳過的通知與完整解法）、`daily-report.txt`（定時報告，預設每天 22:00 統計前 24 小時；時間和次數在安裝資料夾的 `settings.txt`，一天兩份就各統計 12 小時，每份開頭標出統計的時段）。
 
 ## 3. 判讀重點
 
@@ -85,7 +85,7 @@ https://github.com/Agagu-Dev/AgaguRigDoc → 下載 ZIP → 解壓縮 → 進「
 
 - 歷史圖表：`%USERPROFILE%\RigDoc\report.ps1`（桌面「機醫 RigDoc 歷史圖表」），產生 `logs\report.html` 並用瀏覽器打開；使用者想「看圖」「看趨勢」「哪些程式最吃」時建議這個（有溫度、CPU、顯卡、記憶體圖，以及應用程式地圖、排行榜、時段熱圖、出事時誰在場、記憶體用量變化）
 - 語言：介面跟著 Windows 顯示語言（中文／英文），安裝資料夾放 `lang.txt`（zh 或 en）可固定；本摘要固定中文，回答時用使用者的語言
-- 版本：安裝資料夾的 `VERSION`（摘要開頭會印）；每天 22:00 會查 GitHub 有沒有新版並通知，更新方式是重新下載 ZIP、再點一次「安裝.bat」，記錄會保留
+- 版本：安裝資料夾的 `VERSION`（摘要開頭會印）；每天第一次背景檢查時會查 GitHub 有沒有新版並通知，更新方式是重新下載 ZIP、再點一次「安裝.bat」，記錄會保留
 - 記錄只保留 6 個月（`alert-check.ps1` 的 `$KEEP_MONTHS`）
 
 - 即時視窗：`%USERPROFILE%\RigDoc\live-view.ps1`（加 `-Once` 只顯示一次）

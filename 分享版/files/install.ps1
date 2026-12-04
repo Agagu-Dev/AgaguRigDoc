@@ -95,6 +95,7 @@ if (-not $Elevated) {
     Write-Host (L "・桌面多了「$($names[1] -replace '\.lnk$')」，點兩下用瀏覽器看最近 30 天的圖表" "- Desktop shortcut ""$($names[1] -replace '\.lnk$')"": double-click for 30-day charts in your browser")
     Write-Host (L '・背景每分鐘記錄一次；過熱、CPU 被限速、記憶體不足會跳通知' '- Records every minute in the background; notifies you about overheating, CPU throttling and low memory')
     Write-Host (L "・記錄檔在 $dest\logs" "- Records are in $dest\logs")
+    Write-Host (L "・報告時間（預設每天 22:00，可改成一天兩次）在 $dest\settings.txt，用記事本改" "- Report times (default daily at 22:00, can be twice a day) are in $dest\settings.txt; edit with Notepad")
     Write-Host (L '・右下角應該剛跳出一則「機醫 RigDoc 測試通知」' '- A "RigDoc test notification" should have just appeared in the corner')
     if ($hasSkill) { Write-Host (L '・已安裝 Claude Code skill「rigdoc」：問 Claude 電腦效能／溫度時，它會自動查機醫記錄' '- Installed the Claude Code skill "rigdoc": ask Claude about performance or temperatures and it will check these records') }
     if ($hadOld) { Write-Host (L "・舊版已停用，確認沒問題後可以把舊資料夾 $old 刪掉" "- The old version is disabled; once everything works you can delete $old") -ForegroundColor Yellow }
@@ -122,20 +123,20 @@ try {
         -Principal (New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest) `
         -Settings  $set -Description '機醫 RigDoc：每分鐘記錄溫度與效能' | Out-Null
 
-    # 2) 每 15 分鐘檢查異常、3) 每天 22:00 報告（以使用者身分，才能跳通知）
+    # 2) 每 15 分鐘檢查異常，順便在 settings.txt 設定的時間寫報告（以使用者身分，才能跳通知）。
+    #    對齊整點、15、30、45 分，報告才會準時；1.0.4 以前另有固定 22:00 的 RigDoc-DailyReport，改由這裡處理，移除
     $userP = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Limited
     $base  = "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$alert`""
+    $n = Get-Date; $q = $n.Date.AddHours($n.Hour).AddMinutes(15 * ([math]::Floor($n.Minute / 15) + 1))
+    if (($q - $n).TotalMinutes -lt 1) { $q = $q.AddMinutes(15) }
     Register-ScheduledTask -TaskName 'RigDoc-AlertCheck' -Force `
         -Action (New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "$base -Mode Check") `
-        -Trigger (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Minutes 15)) `
-        -Principal $userP -Settings $set -Description '機醫 RigDoc：每 15 分鐘檢查異常並通知' | Out-Null
-    Register-ScheduledTask -TaskName 'RigDoc-DailyReport' -Force `
-        -Action (New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "$base -Mode Daily") `
-        -Trigger (New-ScheduledTaskTrigger -Daily -At 22:00) `
-        -Principal $userP -Settings $set -Description '機醫 RigDoc：每天 22:00 產生每日報告' | Out-Null
+        -Trigger (New-ScheduledTaskTrigger -Once -At $q -RepetitionInterval (New-TimeSpan -Minutes 15)) `
+        -Principal $userP -Settings $set -Description '機醫 RigDoc：每 15 分鐘檢查異常並通知；到了 settings.txt 的報告時間寫報告' | Out-Null
+    Unregister-ScheduledTask -TaskName 'RigDoc-DailyReport' -Confirm:$false -ErrorAction SilentlyContinue
 
     $row = Get-ChildItem (Join-Path $PSScriptRoot 'logs') -Filter 'temps-*.csv' | Sort-Object Name | Select-Object -Last 1 | ForEach-Object { Get-Content $_.FullName -Tail 1 }
-    $lines = @((L '排程建立完成：RigDoc-Temps / AlertCheck / DailyReport' 'Scheduled tasks created: RigDoc-Temps / AlertCheck / DailyReport'),
+    $lines = @((L '排程建立完成：RigDoc-Temps / AlertCheck' 'Scheduled tasks created: RigDoc-Temps / AlertCheck'),
                (L "第一筆記錄：$row" "First record: $row"))
     if ($RemoveOld) { $lines += (L '已移除舊版排程：HWMonitor-Temps / AlertCheck / DailyReport' 'Removed old tasks: HWMonitor-Temps / AlertCheck / DailyReport') }
     $lines | Out-File $result -Encoding utf8
