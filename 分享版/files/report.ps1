@@ -100,7 +100,24 @@ h1 { font-size:22px; margin:0 0 4px; }
 .legend i { display:inline-block; width:10px; height:3px; border-radius:2px; margin-right:5px; vertical-align:middle; }
 .wrap { position:relative; }
 canvas { width:100%; height:200px; display:block; }
-.tip { position:absolute; pointer-events:none; background:var(--fg); color:var(--bg); font-size:12px; padding:6px 8px; border-radius:6px; white-space:nowrap; display:none; z-index:2; }
+/* 懸停卡：照 web-shared DetailTooltipCard（AMNL-463 統一懸停格式）的樣式：圓角卡片、細框、陰影、12px，
+   不放大標題，直接「欄名／內容」兩欄，所有段落共用同一組欄寬（subgrid）讓值上下對齊 */
+.tc { position:fixed; left:0; top:0; z-index:50; width:max-content; max-width:min(28rem, calc(100vw - 2rem)); max-height:min(32rem, calc(100vh - 2rem));
+      overflow:hidden auto; background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:12px; padding:4px 12px;
+      box-shadow:0 20px 25px -5px rgba(0,0,0,.1), 0 8px 10px -6px rgba(0,0,0,.1); font-size:12px; line-height:20px;
+      pointer-events:none; visibility:hidden; opacity:0; transform:scale(.95); transition:opacity .15s, transform .15s, visibility .15s; }
+.tc.on { visibility:visible; opacity:1; transform:none; }
+.tc .c { max-width:24rem; padding:6px 0; color:var(--fg); opacity:.9; overflow-wrap:anywhere; white-space:pre-line; }
+.tc .w { padding:10px 0; border-bottom:1px solid var(--grid); color:#b45309; }
+.tc .g { display:grid; grid-template-columns:max-content minmax(0,1fr); column-gap:20px; }
+.tc .s { grid-column:span 2; display:grid; grid-template-columns:subgrid; padding:6px 0; border-bottom:1px solid var(--grid); }
+.tc .s:last-child { border-bottom:0; }
+.tc .s b { font-weight:600; }
+.tc .s ul { margin:0; padding:0; list-style:none; min-width:0; }
+.tc .s li { overflow-wrap:anywhere; opacity:.9; }
+.tc .s li + li { margin-top:4px; }
+.tc .s .e { color:var(--muted); }
+@media (prefers-color-scheme: dark) { .tc { box-shadow:0 20px 25px -5px rgba(0,0,0,.45), 0 8px 10px -6px rgba(0,0,0,.4); } .tc .w { color:#fbbf24; } }
 .empty { color:var(--muted); padding:40px 0; text-align:center; }
 footer { color:var(--muted); font-size:12px; margin-top:20px; }
 /* 應用程式區：類別色（深淺模式都看得清楚的中等彩度） */
@@ -153,6 +170,54 @@ const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).
 const fmtTime = s => { const d = new Date(s * 1000); return d.toLocaleString(zh ? 'zh-TW' : 'en-US', { timeZone:'UTC', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false }); };
 const NOW = M.nowLocal;
 const GAP = 20 * 60;  // 兩筆相隔超過 20 分鐘＝關機或睡眠，線要斷開
+
+// ===== 懸停卡（同 web-shared DetailTooltipCard 的用法）=====
+// 資料格式：{ content: '單純文字' } 或 { sections: [{ label, values: [..], emptyText }], warning: '黃色提醒' }
+// 一律用這個，不用 HTML／SVG 原生 title。整頁共用一張卡，滑鼠停 150ms 才出現，預設在元素上方、靠左對齊。
+const TC = document.createElement('div'); TC.className = 'tc'; TC.setAttribute('role', 'tooltip'); document.body.appendChild(TC);
+function tcFill(d) {
+  TC.textContent = '';
+  if (d.warning) { const w = document.createElement('p'); w.className = 'w'; w.style.margin = 0; w.textContent = d.warning; TC.appendChild(w); }
+  if (d.content) { const c = document.createElement('div'); c.className = 'c'; c.textContent = d.content; TC.appendChild(c); }
+  if (d.sections && d.sections.length) {
+    const g = document.createElement('div'); g.className = 'g';
+    d.sections.forEach(s => {
+      const sec = document.createElement('section'); sec.className = 's';
+      const b = document.createElement('b'); b.textContent = s.label; sec.appendChild(b);
+      const vals = (s.values || []).filter(v => v !== null && v !== undefined && v !== '');
+      if (vals.length) { const ul = document.createElement('ul'); vals.forEach(v => { const li = document.createElement('li'); li.textContent = v; ul.appendChild(li); }); sec.appendChild(ul); }
+      else { const e = document.createElement('span'); e.className = 'e'; e.textContent = s.emptyText || '—'; sec.appendChild(e); }
+      g.appendChild(sec);
+    });
+    TC.appendChild(g);
+  }
+}
+// rect＝要對齊的元素範圍；side＝放哪一邊（放不下自動換到對面），align＝start 靠左／上
+function tcShow(d, rect, side = 'top', align = 'start', off = 8) {
+  if (!d || (!d.content && !d.warning && !(d.sections && d.sections.length))) { tcHide(); return; }
+  tcFill(d);
+  const w = TC.offsetWidth, h = TC.offsetHeight, vw = window.innerWidth, vh = window.innerHeight, m = 8;
+  if (side === 'top' && rect.top - off - h < m) side = 'bottom'; else if (side === 'bottom' && rect.bottom + off + h > vh - m) side = 'top';
+  if (side === 'right' && rect.right + off + w > vw - m) side = 'left'; else if (side === 'left' && rect.left - off - w < m) side = 'right';
+  let x, y;
+  if (side === 'top' || side === 'bottom') { y = side === 'top' ? rect.top - off - h : rect.bottom + off; x = align === 'start' ? rect.left : align === 'end' ? rect.right - w : rect.left + (rect.width - w) / 2; }
+  else { x = side === 'left' ? rect.left - off - w : rect.right + off; y = align === 'start' ? rect.top : align === 'end' ? rect.bottom - h : rect.top + (rect.height - h) / 2; }
+  x = Math.max(m, Math.min(x, vw - w - m)); y = Math.max(m, Math.min(y, vh - h - m));
+  TC.style.transformOrigin = { top: 'bottom left', bottom: 'top left', left: 'right top', right: 'left top' }[side];
+  TC.style.left = Math.round(x) + 'px'; TC.style.top = Math.round(y) + 'px'; TC.classList.add('on');
+}
+function tcHide() { TC.classList.remove('on'); }
+// 掛在一般元素（含 SVG）上：data 可以是物件或回傳物件的函式（畫面切換後才算的內容）
+function tipCard(el, data, side = 'top', align = 'start') {
+  let timer = null;
+  const open = () => { clearTimeout(timer); timer = setTimeout(() => tcShow(typeof data === 'function' ? data() : data, el.getBoundingClientRect(), side, align), 150); };
+  const close = () => { clearTimeout(timer); tcHide(); };
+  el.addEventListener('mouseenter', open); el.addEventListener('mouseleave', close);
+  el.addEventListener('focus', open); el.addEventListener('blur', close);
+}
+window.addEventListener('scroll', tcHide, { passive: true });
+// 圖表上跟著滑鼠：卡片放在游標右邊（放不下就左邊），上緣對齊圖表上緣，不擋住正在看的那條線
+const tcAtCursor = (d, e, cv, padTop) => tcShow(d, { left: e.clientX, right: e.clientX, top: cv.getBoundingClientRect().top + padTop, bottom: cv.getBoundingClientRect().top + padTop, width: 0, height: 0 }, 'right', 'start', 14);
 // 內顯電腦：舊記錄沒有 CPU_C，但 GPU_C 就是同一個溫度區，拿來補
 if (M.gpuWarn === null) D.CPU_C = D.CPU_C.map((v, i) => v === null ? D.GPU_C[i] : v);
 
@@ -211,14 +276,14 @@ function tiles(r) {
 // 一張折線圖：series=[{col,label,color,scale}]，lines=[{v,label,color}]
 function chart(title, note, series, opts) {
   const card = document.createElement('div'); card.className = 'card';
-  card.innerHTML = '<h2></h2><div class="note"></div><div class="legend"></div><div class="wrap"><canvas></canvas><div class="tip"></div></div>';
+  card.innerHTML = '<h2></h2><div class="note"></div><div class="legend"></div><div class="wrap"><canvas></canvas></div>';
   card.querySelector('h2').textContent = title;
   card.querySelector('.note').textContent = note || '';
   const lg = card.querySelector('.legend');
   series.forEach(s => { const sp = document.createElement('span'); sp.innerHTML = '<i></i>'; sp.firstChild.style.background = css(s.color); sp.append(s.label); lg.appendChild(sp); });
   (opts.lines || []).forEach(l => { const sp = document.createElement('span'); sp.innerHTML = '<i></i>'; sp.firstChild.style.background = css('--bad'); sp.append(l.label); lg.appendChild(sp); });
   document.getElementById('charts').appendChild(card);
-  const cv = card.querySelector('canvas'), tip = card.querySelector('.tip');
+  const cv = card.querySelector('canvas');
   const r = idxRange();
   const pad = { l: 44, r: 10, t: 8, b: 22 };
   let geo = null;
@@ -273,27 +338,25 @@ function chart(title, note, series, opts) {
   draw();
   cv.addEventListener('mousemove', e => {
     const rect = cv.getBoundingClientRect(), mx = e.clientX - rect.left;
-    if (mx < pad.l || r.i1 <= r.i0) { tip.style.display = 'none'; draw(); return; }
+    if (mx < pad.l || r.i1 <= r.i0) { tcHide(); draw(); return; }
     const t = r.start + (mx - pad.l) / (geo.W - pad.l - pad.r) * (r.end - r.start);
     let best = -1, bd = Infinity;
     let lo = r.i0, hi = r.i1 - 1;
     while (lo <= hi) { const m = (lo + hi) >> 1; if (D.t[m] < t) lo = m + 1; else hi = m - 1; }
     [lo - 1, lo].forEach(i => { if (i >= r.i0 && i < r.i1 && Math.abs(D.t[i] - t) < bd) { bd = Math.abs(D.t[i] - t); best = i; } });
-    if (best < 0 || bd > 15 * 60) { tip.style.display = 'none'; draw(mx); return; }
-    const parts = [fmtTime(D.t[best])];
-    series.forEach(s => { let v = D[s.col][best]; if (v !== null && s.scale) v = v * s.scale; parts.push(s.label + ': ' + (v === null ? '-' : (Math.round(v * 10) / 10) + (s.unit !== undefined ? s.unit : (opts.unit || '')))); });
-    if (throttled(best)) parts.push(T('⚠ 被限速', '⚠ throttled'));
-    if (opts.top && D[opts.top][best]) {   // 那一分鐘最吃 CPU／記憶體的前三名
-      parts.push(opts.top === 'Top_RAM' ? T('最吃記憶體：', 'Top memory:') : T('最吃 CPU：', 'Top CPU:'));
-      D[opts.top][best].split('|').forEach(e => { const k = e.lastIndexOf(':'); const v = +e.slice(k + 1);
-        parts.push('  ' + e.slice(0, k) + '  ' + (opts.top === 'Top_RAM' ? (v >= 1024 ? (v / 1024).toFixed(1) + ' GB' : v + ' MB') : v + '%')); });
+    if (best < 0 || bd > 15 * 60) { tcHide(); draw(mx); return; }
+    // 懸停卡：時間、每條線的值、那一分鐘最吃 CPU／記憶體的前三名；被限速用黃色提醒
+    const sections = [{ label: T('時間', 'Time'), values: [fmtTime(D.t[best])] }];
+    series.forEach(s => { let v = D[s.col][best]; if (v !== null && s.scale) v = v * s.scale;
+      sections.push({ label: s.label, values: v === null ? [] : [(Math.round(v * 10) / 10) + (s.unit !== undefined ? s.unit : (opts.unit || ''))], emptyText: T('沒有記錄', 'not recorded') }); });
+    if (opts.top && D[opts.top][best]) {
+      sections.push({ label: opts.top === 'Top_RAM' ? T('最吃記憶體', 'Top memory') : T('最吃 CPU', 'Top CPU'),
+        values: parseTop(D[opts.top][best]).map(([n, v]) => n + '　' + (opts.top === 'Top_RAM' ? fmtMB(v) : v + '%')) });
     }
-    tip.innerHTML = ''; parts.forEach((p, k) => { if (k) tip.appendChild(document.createElement('br')); tip.append(p); });
-    tip.style.display = 'block';
-    const tx = Math.min(mx + 12, geo.W - tip.offsetWidth - 4); tip.style.left = Math.max(0, tx) + 'px'; tip.style.top = '6px';
+    tcAtCursor({ sections, warning: throttled(best) ? T('⚠ 這一分鐘 CPU 被限速', '⚠ CPU throttled at this minute') : undefined }, e, cv, pad.t);
     draw(mx);
   });
-  cv.addEventListener('mouseleave', () => { tip.style.display = 'none'; draw(); });
+  cv.addEventListener('mouseleave', () => { tcHide(); draw(); });
   window.addEventListener('resize', () => draw());
 }
 
@@ -411,11 +474,14 @@ function apps(r) {
   const total = ag.list.reduce((s, o) => s + val(o), 0);
   const groups = [...cats.entries()].map(([c, l]) => {
     l.sort((a, b) => val(b) - val(a));
-    const kids = l.slice(0, 4).map(o => ({ name: o.name, v: val(o), tip: o.name + '  ' + fmtN(val(o)) + (tmMode === 'cpu' ? T('（最高 ', ' (peak ') + o.cpuMax + '%）' : T('（最高 ', ' (peak ') + fmtMB(o.ramMax) + '）') }));
+    const kids = l.slice(0, 4).map(o => ({ name: o.name, v: val(o), tip: { sections: [
+      { label: T('程式', 'Program'), values: [o.name] }, { label: T('類別', 'Category'), values: [c] },
+      { label: T('平均', 'Average'), values: [fmtN(val(o))] },
+      { label: T('最高', 'Peak'), values: [tmMode === 'cpu' ? o.cpuMax + '%' : fmtMB(o.ramMax)] }] } }));
     const rest = l.slice(4);
     if (rest.length) kids.push({ name: T('其他 ' + rest.length + ' 個', rest.length + ' more'), v: rest.reduce((s, o) => s + val(o), 0), more: true,
-      tip: rest.map(o => o.name + '  ' + fmtN(val(o))).join('\n') });
-    return { c, v: l.reduce((s, o) => s + val(o), 0), kids };
+      tip: { sections: [{ label: T('其他 ' + rest.length + ' 個', rest.length + ' more'), values: rest.map(o => o.name + '　' + fmtN(val(o))) }] } });
+    return { c, v: l.reduce((s, o) => s + val(o), 0), kids, n: l.length };
   }).sort((a, b) => b.v - a.v);
   requestAnimationFrame(() => {
     const W = Math.max(560, mm.clientWidth), rowH = 30, padY = 8;
@@ -429,12 +495,13 @@ function apps(r) {
     const curve = (x1, y1, x2, y2, w, col) => { const mx = (x1 + x2) / 2;
       return '<path d="M' + x1 + ' ' + y1 + 'C' + mx + ' ' + y1 + ' ' + mx + ' ' + y2 + ' ' + x2 + ' ' + y2 + '" stroke="' + col + '" stroke-width="' + w.toFixed(1) + '" fill="none" stroke-opacity=".45" stroke-linecap="round"/>'; };
     let links = '', nodes = '', y = padY;
+    const tips = [], tipAt = d => ' data-k="' + (tips.push(d) - 1) + '" tabindex="0"';   // 每個節點的懸停卡內容，畫完再掛上
     const rootY = H / 2;
     groups.forEach(g => {
       const col = catColor(g.c), y0 = y;
       g.kids.forEach(k => {
         const ky = y + rowH / 2; k.y = ky;
-        nodes += '<g><title>' + esc(k.tip) + '</title><circle cx="' + appX + '" cy="' + ky + '" r="4.5" fill="' + col + '"' + (k.more ? ' fill-opacity=".45"' : '') + '/>' +
+        nodes += '<g' + tipAt(k.tip) + '><circle cx="' + appX + '" cy="' + ky + '" r="4.5" fill="' + col + '"' + (k.more ? ' fill-opacity=".45"' : '') + '/>' +
           '<text x="' + (appX + 12) + '" y="' + (ky + 4.5) + '" class="' + (k.more ? 'mm-more' : 'mm-app') + '">' + esc(k.name) + '</text>' +
           '<text x="' + valX + '" y="' + (ky + 4.5) + '" class="mm-val" text-anchor="end">' + fmtN(k.v) + '</text>' +
           (barW > 30 ? '<rect x="' + (valX + 10) + '" y="' + (ky - 4) + '" width="' + Math.max(2, k.v / maxLeaf * barW).toFixed(1) + '" height="8" rx="4" fill="' + col + '" fill-opacity=".55"/>' : '') + '</g>';
@@ -443,15 +510,17 @@ function apps(r) {
       g.y = (y0 + y) / 2; y += rowH * 0.4;
       g.kids.forEach(k => { links += curve(catX + catW, g.y, appX - 6, k.y, lw(k.v), col); });
       links += curve(rootW, rootY, catX, g.y, lw(g.v), col);
-      nodes += '<g><title>' + esc(g.c + '  ' + fmtN(g.v) + T('（佔 ', ' (') + Math.round(g.v / total * 100) + '%）') + '</title>' +
+      nodes += '<g' + tipAt({ sections: [{ label: T('類別', 'Category'), values: [g.c] }, { label: T('合計', 'Total'), values: [fmtN(g.v)] },
+        { label: T('佔全部', 'Share'), values: [Math.round(g.v / total * 100) + '%'] }, { label: T('程式', 'Programs'), values: [g.n + T(' 個', '')] }] }) + '>' +
         '<rect x="' + catX + '" y="' + (g.y - 14) + '" width="' + catW + '" height="28" rx="14" fill="' + col + '"/>' +
         '<text x="' + (catX + 12) + '" y="' + (g.y + 4.5) + '" class="mm-cat">' + esc(g.c) + '</text>' +
         '<text x="' + (catX + catW - 12) + '" y="' + (g.y + 4.5) + '" class="mm-cat" text-anchor="end">' + Math.round(g.v / total * 100) + '%</text></g>';
     });
-    nodes += '<g><title>' + esc(T('所有程式合計 ', 'All programs ') + fmtN(total)) + '</title><rect x="0" y="' + (rootY - 22) + '" width="' + rootW + '" height="44" rx="12" class="mm-root"/>' +
+    nodes += '<g' + tipAt({ sections: [{ label: T('所有程式合計', 'All programs'), values: [fmtN(total)] }, { label: T('統計', 'Period'), values: [(ag.src === 'hour' ? T('每小時統計，', 'hourly stats, ') : T('每分鐘前三名，', 'per-minute top 3, ')) + Math.round(ag.mins / 60) + T(' 小時', ' h')] }] }) + '><rect x="0" y="' + (rootY - 22) + '" width="' + rootW + '" height="44" rx="12" class="mm-root"/>' +
       '<text x="' + (rootW / 2) + '" y="' + (rootY - 3) + '" class="mm-rt" text-anchor="middle">' + T('這台電腦', 'This PC') + '</text>' +
       '<text x="' + (rootW / 2) + '" y="' + (rootY + 14) + '" class="mm-rv" text-anchor="middle">' + fmtN(total) + '</text></g>';
     mm.innerHTML = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '">' + links + nodes + '</svg>';
+    mm.querySelectorAll('g[data-k]').forEach(el => tipCard(el, tips[+el.dataset.k]));
   });
   // 2) 排行榜
   const c2 = card(T('排行榜', 'Rankings'), T('這段時間平均：CPU 是佔整顆 CPU 的 %，記憶體是平均佔用（沒開的時候算 0）。', 'Average over the period: CPU is the share of the whole CPU, memory is average use (0 while not running).'));
@@ -460,7 +529,9 @@ function apps(r) {
     const box = document.createElement('div'); const hh = document.createElement('h3'); hh.textContent = title; hh.style.cssText = 'font-size:13px;margin:4px 0 8px'; box.appendChild(hh);
     const top = ag.list.filter(o => o[k] > 0).sort((a, b) => b[k] - a[k]).slice(0, 10), mx = top.length ? top[0][k] : 1;
     const g = document.createElement('div'); g.className = 'rank';
-    top.forEach(o => { const n = document.createElement('div'); n.className = 'n'; n.textContent = o.name; n.title = o.cat;
+    top.forEach(o => { const n = document.createElement('div'); n.className = 'n'; n.textContent = o.name;
+      tipCard(n, { sections: [{ label: T('程式', 'Program'), values: [o.name] }, { label: T('類別', 'Category'), values: [o.cat] },
+        { label: T('平均', 'Average'), values: [f(o)] }, { label: T('最高', 'Peak'), values: [k === 'cpu' ? o.cpuMax + '%' : fmtMB(o.ramMax)] }] });
       const b = document.createElement('div'); b.className = 'b'; const i = document.createElement('i'); i.style.width = (o[k] / mx * 100) + '%'; i.style.background = catColor(o.cat); b.appendChild(i);
       const v = document.createElement('div'); v.className = 'v'; v.textContent = f(o); g.append(n, b, v); });
     box.appendChild(g); g2.appendChild(box);
@@ -487,8 +558,8 @@ function apps(r) {
   const cpuC = css('--cpu');
   topApps.forEach(n => { const tr = document.createElement('tr'); const td0 = document.createElement('td'); td0.className = 'n'; td0.textContent = n; tr.appendChild(td0);
     cell.get(n).forEach((v, h) => { const td = document.createElement('td'); const avg = hodMin[h] ? v / hodMin[h] : null;
-      if (avg === null) { td.style.background = 'transparent'; td.title = h + T(' 點：沒開機', ':00 no records'); }
-      else { td.style.background = cpuC; td.style.opacity = (0.08 + 0.92 * (hmax ? avg / hmax : 0)).toFixed(2); td.title = n + '  ' + h + T(' 點  平均 ', ':00  avg ') + avg.toFixed(1) + '%'; }
+      if (avg === null) { td.style.background = 'transparent'; tipCard(td, { sections: [{ label: T('時段', 'Hour'), values: [h + ':00–' + (h + 1) + ':00'] }, { label: T('記錄', 'Records'), values: [], emptyText: T('這個時段沒開機', 'PC was off at this hour') }] }); }
+      else { td.style.background = cpuC; td.style.opacity = (0.08 + 0.92 * (hmax ? avg / hmax : 0)).toFixed(2); tipCard(td, { sections: [{ label: T('程式', 'Program'), values: [n] }, { label: T('時段', 'Hour'), values: [h + ':00–' + (h + 1) + ':00'] }, { label: T('平均 CPU', 'Avg CPU'), values: [avg.toFixed(1) + '%'] }] }); }
       tr.appendChild(td); });
     tb.appendChild(tr); });
   hw.appendChild(tb); c3.appendChild(hw);
@@ -532,8 +603,8 @@ function lineChart(card, ser, r, gap) {
   const lg = document.createElement('div'); lg.className = 'legend';
   ser.forEach(s => { const sp = document.createElement('span'); sp.innerHTML = '<i></i>'; sp.firstChild.style.background = css(s.color); sp.append(s.label); lg.appendChild(sp); });
   card.appendChild(lg);
-  const wrap = document.createElement('div'); wrap.className = 'wrap'; const cv = document.createElement('canvas'); const tip = document.createElement('div'); tip.className = 'tip';
-  wrap.append(cv, tip); card.appendChild(wrap);
+  const wrap = document.createElement('div'); wrap.className = 'wrap'; const cv = document.createElement('canvas');
+  wrap.append(cv); card.appendChild(wrap);
   ser.forEach(s => s.pts.sort((a, b) => a[0] - b[0]));
   const vmax = Math.max(1024, ...ser.map(s => s.pts.reduce((a, p) => Math.max(a, p[1]), 0)));
   const ymax = Math.ceil(vmax / 1024) * 1024, pad = { l: 44, r: 10, t: 8, b: 22 };
@@ -555,14 +626,14 @@ function lineChart(card, ser, r, gap) {
   }
   draw();
   cv.addEventListener('mousemove', e => {
-    const mx = e.clientX - cv.getBoundingClientRect().left; if (mx < pad.l) { tip.style.display = 'none'; draw(); return; }
+    const mx = e.clientX - cv.getBoundingClientRect().left; if (mx < pad.l) { tcHide(); draw(); return; }
     const t = r.start + (mx - pad.l) / (geo.W - pad.l - pad.r) * (r.end - r.start);
-    const parts = [fmtTime(t)];
-    ser.forEach(s => { let best = null, bd = gap; s.pts.forEach(p => { const d = Math.abs(p[0] - t); if (d < bd) { bd = d; best = p; } }); parts.push(s.label + ': ' + (best ? fmtMB(best[1]) : '-')); });
-    tip.innerHTML = ''; parts.forEach((p, k) => { if (k) tip.appendChild(document.createElement('br')); tip.append(p); });
-    tip.style.display = 'block'; tip.style.left = Math.max(0, Math.min(mx + 12, geo.W - tip.offsetWidth - 4)) + 'px'; tip.style.top = '6px'; draw(mx);
+    const sections = [{ label: T('時間', 'Time'), values: [fmtTime(t)] }];
+    ser.forEach(s => { let best = null, bd = gap; s.pts.forEach(p => { const d = Math.abs(p[0] - t); if (d < bd) { bd = d; best = p; } });
+      sections.push({ label: s.label, values: best ? [fmtMB(best[1])] : [], emptyText: T('沒在跑', 'not running') }); });
+    tcAtCursor({ sections }, e, cv, pad.t); draw(mx);
   });
-  cv.addEventListener('mouseleave', () => { tip.style.display = 'none'; draw(); });
+  cv.addEventListener('mouseleave', () => { tcHide(); draw(); });
   window.addEventListener('resize', () => draw());
 }
 render();

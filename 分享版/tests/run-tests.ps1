@@ -272,6 +272,7 @@ try {
         Check '圖表帶每小時程式統計' ($h -match '"apps":\{"names":\["backupsvc"\]') ''
         Check '圖表有顯卡圖與功耗欄' (($h -match '"GPU_W"') -and ($h -match "T\('顯卡', 'GPU'\)")) ''
         Check '圖表有應用程式區（地圖、排行、熱圖、出事、記憶體）' (($h -match 'function apps\(') -and ($h -match 'mm-root') -and ($h -match '出事時誰在場')) ''
+        Check '懸停一律用懸停卡（DetailTooltipCard 樣式），不用原生 title' (($h -match 'function tipCard\(') -and -not ($h -match '(?<!document)\.title = |<g[^>]*><title>')) ''   # 分頁名稱（<head> 的 <title>、document.title）不算懸停
         Check '圖表不依賴外部 CDN' (-not ($h -match '<script[^>]+src=')) ''
     }
 } finally {
