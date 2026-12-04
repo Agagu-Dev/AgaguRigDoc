@@ -15,7 +15,7 @@ $ac = [IO.File]::ReadAllText((Join-Path $src 'alert-check.ps1'), [Text.Encoding]
 $ac = $ac -replace 'function Show-Toast\(([^)]*)\) \{', 'function Show-Toast($1) { "TOAST: $title"; return'
 $ac = $ac -replace '(?m)^(\s*)\$latest = .*$', '$1$latest = ''9.9.9'''
 Save (Join-Path $tmp 'alert-check.ps1') $ac
-Copy-Item (Join-Path $src 'log-temps.ps1'), (Join-Path $src 'VERSION'), (Join-Path $src 'lang.ps1'), (Join-Path $src 'core-temp.ps1'), (Join-Path $src 'report.ps1'), (Join-Path $src 'gpu-state.ps1'), (Join-Path $src 'top-procs.ps1') $tmp
+Copy-Item (Join-Path $src 'log-temps.ps1'), (Join-Path $src 'VERSION'), (Join-Path $src 'lang.ps1'), (Join-Path $src 'core-temp.ps1'), (Join-Path $src 'report.ps1'), (Join-Path $src 'gpu-state.ps1'), (Join-Path $src 'top-procs.ps1'), (Join-Path $src 'web.ps1') $tmp
 $langTxt = Join-Path $tmp 'lang.txt'
 Save $langTxt 'zh'   # 預設用中文跑，英文另外測；不受測試機的 Windows 語言影響
 $summary = Join-Path $src 'claude-skill\rigdoc\summary.ps1'
@@ -274,7 +274,37 @@ try {
         Check '圖表有應用程式區（地圖、排行、熱圖、出事、記憶體）' (($h -match 'function apps\(') -and ($h -match 'mm-root') -and ($h -match '出事時誰在場')) ''
         Check '懸停一律用懸停卡（DetailTooltipCard 樣式），不用原生 title' (($h -match 'function tipCard\(') -and -not ($h -match '(?<!document)\.title = |<g[^>]*><title>')) ''   # 分頁名稱（<head> 的 <title>、document.title）不算懸停
         Check '圖表不依賴外部 CDN' (-not ($h -match '<script[^>]+src=')) ''
+        Check '網頁有「現在／歷史」分頁與即時區' (($h -match 'id="pg-now"') -and ($h -match 'id="pg-hist"') -and ($h -match 'function renderNow\(') -and ($h -match 'function diagnose\(')) ''
     }
+
+    Write-Host '== 本機網頁伺服器（web.ps1）=='
+    $web = Join-Path $tmp 'web.ps1'
+    $wp = Start-Process powershell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$web`" -NoOpen -IdleSeconds 8" -PassThru -WindowStyle Hidden
+    $wj = Join-Path $logs 'web.json'
+    for ($i = 0; $i -lt 30 -and -not (Test-Path $wj); $i++) { Start-Sleep -Milliseconds 500 }
+    $ws = if (Test-Path $wj) { Get-Content $wj -Raw | ConvertFrom-Json }
+    Check '啟動後寫出 web.json（埠、代碼）' ($ws.Port -gt 0 -and $ws.Token.Length -eq 32) "$ws"
+    if ($ws.Port) {
+        $base = "http://localhost:$($ws.Port)/$($ws.Token)/"
+        function Get-Code([string]$u, [string]$hostHdr) {
+            $rq = [Net.WebRequest]::Create($u); $rq.Timeout = 30000
+            if ($hostHdr) { $rq.Host = $hostHdr }
+            try { $rs = $rq.GetResponse(); $code = [int]$rs.StatusCode; $body = (New-Object IO.StreamReader $rs.GetResponseStream()).ReadToEnd(); $rs.Close(); @($code, $body) }
+            catch [Net.WebException] { if ($_.Exception.Response) { @([int]$_.Exception.Response.StatusCode, '') } else { @(0, '') } }
+        }
+        $r = Get-Code $base; Check '網頁 200、含分頁' ($r[0] -eq 200 -and $r[1] -match 'id="pg-now"') "$($r[0])"
+        $r = Get-Code "${base}live"; $lj = $r[1] | ConvertFrom-Json
+        Check '即時資料 JSON（CPU、記憶體、程式排行）' ($r[0] -eq 200 -and $null -ne $lj.memTotal -and $lj.memTotal -gt 0 -and $lj.topRam.Count -gt 0 -and @($lj.topRam[0]).Count -eq 2) $r[1]
+        Check '即時資料讀到背景記錄的 SSD／核心溫度' ($lj.ssd -eq 40 -and $lj.core -eq 75) "ssd=$($lj.ssd) core=$($lj.core)"
+        $r = Get-Code "http://localhost:$($ws.Port)/wrongtoken/live"; Check '代碼錯 → 404' ($r[0] -eq 404) "$($r[0])"
+        # Host 不在監聽清單時 http.sys 自己就回 400，到不了 web.ps1；兩種都算擋掉
+        $r = Get-Code "${base}live" 'evil.example:80'; Check 'Host 不是本機（DNS rebinding）→ 擋掉' ($r[0] -eq 400 -or $r[0] -eq 404) "$($r[0])"
+        $again = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $web -NoOpen 2>&1 | ForEach-Object { "$_" })
+        Check '再點一次捷徑 → 沿用同一個伺服器' (($again -join '') -eq $base) ($again -join ' / ')
+        $exited = $wp.WaitForExit(30000)
+        Check '沒人連線 8 秒 → 伺服器自己結束、清掉 web.json' ($exited -and -not (Test-Path $wj)) "exited=$exited"
+    }
+    if (-not $wp.HasExited) { $wp.Kill() }
 } finally {
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }

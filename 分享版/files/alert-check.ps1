@@ -85,7 +85,7 @@ if (Test-Path (Join-Path $root 'lhm\LibreHardwareMonitorLib.dll')) {
     $basis.CPU = (L "精準溫度模組：核心離降頻點 ≤$CORE_TJ_MARGIN°C（讀不到降頻點時 ≥$CORE_WARN°C）；核心溫度讀不到時才用溫度區：" `
                     "precise module: cores within $CORE_TJ_MARGIN°C of TjMax (≥$CORE_WARN°C if TjMax is unknown); thermal zone only when cores can't be read: ") + $basis.CPU
 }
-# 寫出目前生效的門檻，給 summary.ps1、live-view.ps1 讀。先寫暫存檔再換名，避免別人讀到寫一半的檔
+# 寫出目前生效的門檻，給 summary.ps1、web.ps1 讀。先寫暫存檔再換名，避免別人讀到寫一半的檔
 $thrFile = Join-Path $logDir 'thresholds.json'
 [ordered]@{ Model = $prof.Model; CPU_WARN = $CPU_WARN; GPU_WARN = $GPU_WARN; GPU_CHECK = $GPU_CHECK
             SSD_WARN = $SSD_WARN; SSD_CRIT = $SSD_CRIT; RAM_LOW = $RAM_LOW; THROTTLE_PERF = $THROTTLE_PERF

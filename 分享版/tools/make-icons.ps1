@@ -1,7 +1,7 @@
 ﻿# 產生機醫 RigDoc 的桌面捷徑圖示（files\icons\*.ico）。改了設計重跑這支即可，不需要其他軟體。
 # 執行：powershell -NoProfile -ExecutionPolicy Bypass -File 分享版\tools\make-icons.ps1
-#   rigdoc.ico         即時視窗：藍綠漸層圓角方塊＋白色心電圖（機醫＝幫電腦看診）
-#   rigdoc-history.ico 歷史圖表：藍紫漸層圓角方塊＋長條圖與趨勢線
+#   rigdoc.ico         桌面捷徑「機醫 RigDoc」：藍綠漸層圓角方塊＋白色心電圖（機醫＝幫電腦看診）
+#   rigdoc-history.ico 1.0.6 以前的「歷史圖表」捷徑（1.0.7 起沒用到，保留給舊版）：藍紫漸層圓角方塊＋長條圖與趨勢線
 # 每個 .ico 內含 16／24／32／48／64／128／256 七種尺寸（PNG 壓縮），每種尺寸各自重畫，小圖才不會糊
 param([string]$OutDir = (Join-Path (Split-Path $PSScriptRoot) 'files\icons'), [switch]$Preview)
 Add-Type -AssemblyName System.Drawing

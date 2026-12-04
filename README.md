@@ -15,7 +15,7 @@
 | 🔍 誰在吃效能 | 每分鐘記下最吃 CPU、最吃記憶體的前三名程式，通知直接點名「當時最吃 CPU：chrome 35%」 |
 | 📈 歷史圖表 | 24 小時／7 天／30 天的溫度、負載、顯卡、記憶體圖表，滑鼠移上去看那一分鐘是誰在吃 |
 | 🗺️ 應用程式地圖 | 每小時統計所有程式用量：類別方塊圖、排行榜、時段熱圖、出事時誰在場、記憶體用量變化 |
-| 🖥️ 即時視窗 | 每 2 秒更新 CPU、效能、溫度、記憶體、硬碟、顯卡，以及最吃資源的程式 |
+| 🖥️ 現在（即時） | 網頁「現在」分頁每 2 秒更新：白話診斷、溫度跟這台電腦平常比、限速、最近 10 分鐘小圖、最吃資源的程式跟它平常比 |
 | 🎯 依機型判斷 | 警戒線依這台電腦自己回報的降頻溫度自動決定，不用一套數字套所有電腦 |
 | 🌡️ 精準溫度（可選） | 加裝後讀 CPU 核心真實溫度（LibreHardwareMonitor＋PawnIO 驅動），預設不裝 |
 | 🔋 省電 | 用電池或獨顯休眠時不去喚醒 NVIDIA 顯卡 |
@@ -29,7 +29,7 @@
    - 出現「是否允許此 App 變更裝置」→「是」
 3. 看到「安裝完成！」和右下角的測試通知就好了
 
-桌面會多出「機醫 RigDoc」（即時視窗）和「機醫 RigDoc 歷史圖表」兩個捷徑。完整說明見 [`分享版/說明.txt`](分享版/說明.txt)。
+桌面會多出「機醫 RigDoc」捷徑：用瀏覽器打開，分「現在」和「歷史」兩個分頁。完整說明見 [`分享版/說明.txt`](分享版/說明.txt)。
 
 ### 有 Claude Code 的話
 
@@ -70,7 +70,7 @@ Free and open source (MIT). Your data never leaves your PC. Windows 10/11; the i
 - **Who is using it**: the top 3 CPU and memory users are logged every minute and named in notifications
 - **History charts** (24 h / 7 days / 30 days) with the top programs at each minute on hover
 - **Program map**: hourly usage of all programs as a category treemap, rankings, hour-of-day heatmap, who was running during incidents, and memory growth
-- **Live window** updated every 2 seconds
+- **"Now" tab** in the same page, updated every 2 seconds: a plain-words check-up, temperatures and programs compared with what is usual for this PC, throttling, and the last 10 minutes
 - **Per-machine limits** taken from the throttling temperatures your PC reports
 - **Optional precise CPU core temperature** (LibreHardwareMonitor + PawnIO driver), off by default
 - **Power friendly**: never wakes a sleeping NVIDIA GPU or reads it on battery

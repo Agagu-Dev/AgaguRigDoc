@@ -14,10 +14,15 @@ The language follows your Windows display language (Chinese or English). To forc
 RigDoc\lang.txt containing en or zh.
 
 [What you get]
-- Desktop "RigDoc": live window updated every 2 s: CPU, CPU performance (is it throttled?),
-  CPU temperature, memory, disk, GPU, SSD temperature and the 5 programs using the most memory.
-  Green = OK, yellow = high, red = too high. Close the window to exit.
-- Desktop "RigDoc History": opens a page in your browser with 24-hour / 7-day / 30-day charts of
+- Desktop "RigDoc": opens a page in your browser with two tabs (it stays on your PC; no internet access):
+  "Now" updates every 2 s and shows what Task Manager does not: a plain-words check-up
+  ("All good" / "busy but slow: the hardware is throttling" / overheating / low memory),
+  CPU / GPU / SSD temperatures compared with what is usual for this PC (7-day median),
+  CPU performance (is it throttled?), the last 10 minutes as small charts, and the programs using
+  the most CPU and memory next to what they usually use (amber = much more than usual).
+  The page is served by a small local server that only accepts this PC (localhost, a one-time
+  code in the address); it stops by itself about 3 minutes after you close the page.
+  "History" has 24-hour / 7-day / 30-day charts of
   temperatures, CPU load and performance (throttled periods shaded red), GPU load and free memory,
   plus a "Programs" section: a program map (browsers / dev tools / communication... and each program,
   by CPU or memory), rankings, which programs use the CPU at which hours, who was running during
@@ -32,8 +37,8 @@ RigDoc\lang.txt containing en or zh.
     temperature readings are inaccurate.
 - Who is using it: the top 3 CPU and memory users are logged every minute (processes with the same
   name are combined, e.g. all chrome tabs). Notifications say "Top CPU users at the time: chrome 35%...";
-  hover over the CPU or memory chart in the history page to see who it was at that minute; the live
-  window lists the current top 5. Usage of all programs is also summarized every hour
+  hover over the CPU or memory chart in the history page to see who it was at that minute; the "Now"
+  tab lists the current top 8. Usage of all programs is also summarized every hour
   (logs\apps-YYYY-MM.csv), so background programs below 3rd place show up too; only programs with
   noticeable usage are kept, about 1-2 MB per month.
 - Scheduled report: by default at 22:00 covering the previous 24 hours, written to logs\daily-report.txt;
@@ -53,13 +58,13 @@ Almost none: a small script runs for 2-5 seconds once a minute; about 3 MB of re
 - NVIDIA GPUs report their own temperature; integrated GPUs show the chip temperature.
 - An NVIDIA GPU is only read when the PC is on AC power and the GPU is already awake: reading a
   sleeping GPU wakes it up and wastes power. On battery or while it sleeps, the GPU columns are left
-  blank and the live window shows "sleeping". This is intentional, not a fault.
+  blank and the "Now" tab shows "sleeping". This is intentional, not a fault.
 - With several drives, the SSD temperature is the hottest drive at that moment.
 
 [Optional: precise temperature module]
 Setup asks whether to add it (default: no). With it, RigDoc reads the real CPU core temperature,
-judges CPU overheating by the distance to the throttling point (TjMax), and the live window and
-history chart get a "CPU core (precise)" line.
+judges CPU overheating by the distance to the throttling point (TjMax), and the "Now" and
+"History" tabs get a "CPU core (precise)" reading.
 - It downloads LibreHardwareMonitor (~6.5 MB, open source) from GitHub and installs the PawnIO kernel
   driver (Microsoft-signed, ~3.3 MB). File hashes are verified before anything is installed. A few
   antivirus tools may warn about the driver.
@@ -74,6 +79,9 @@ history chart get a "CPU core (precise)" line.
 - The only network access is reading the version file (VERSION) on GitHub once a day; no data
   about your PC is sent. To turn it off, open RigDoc\alert-check.ps1 in Notepad and change
   $UPDATE_CHECK = $true to $false. (Adding the precise module downloads its files from GitHub once; nothing is uploaded.)
+- The page opened by the desktop shortcut is served by a small local server that only listens on
+  localhost (other computers cannot connect); the address carries a one-time code and the origin is
+  checked, so other websites cannot read it. It stops by itself about 3 minutes after you close the page.
 - Recorded: temperatures, load, free memory, power state, hardware model names, and the names of the
   top 3 CPU and memory users each minute and of each program's hourly usage (e.g. chrome, Teams). Not recorded: window titles, your files,
   websites or accounts. Before sending your records to someone, note they will see which programs you used.

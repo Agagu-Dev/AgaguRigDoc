@@ -1,5 +1,6 @@
-﻿# 歷史圖表：把最近 30 天的記錄做成一個本機網頁（logs\report.html）並用預設瀏覽器打開。
-# 網頁不連網、不載入任何外部檔案，資料只在這台電腦上。不需要系統管理員。
+﻿# 機醫 RigDoc 網頁：把最近 30 天的記錄做成一個本機網頁（logs\report.html），分「現在」「歷史」兩個分頁。
+# 平常由 web.ps1（桌面捷徑）呼叫並經本機伺服器提供，「現在」分頁才有即時資料；直接打開這個檔只有「歷史」。
+# 網頁不連外網、不載入任何外部檔案，資料只在這台電腦上。不需要系統管理員。
 #   -Days   ：要放幾天的資料（預設 30）
 #   -NoOpen ：只產生檔案，不打開瀏覽器
 param([int]$Days = 30, [switch]$NoOpen)
@@ -149,15 +150,44 @@ h2.sec { font-size:17px; margin:26px 0 10px; }
 .heat th { font-weight:normal; color:var(--muted); font-size:10px; }
 .inc h3 { font-size:13px; margin:8px 0 4px; }
 .inc .none { color:var(--muted); font-size:13px; }
+/* 頂部分頁：現在／歷史（分段按鈕） */
+.tabs { display:inline-flex; border:1px solid var(--line); border-radius:10px; overflow:hidden; margin-bottom:18px; }
+.tabs button { border:0; background:var(--card); color:var(--fg); padding:7px 22px; font:inherit; cursor:pointer; }
+.tabs button + button { border-left:1px solid var(--line); }
+.tabs button.on { background:var(--fg); color:var(--bg); }
+/* 「現在」分頁 */
+:root { --ok:#2b8a3e; --warn:#b45309; }
+@media (prefers-color-scheme: dark) { :root { --ok:#69db7c; --warn:#fbbf24; } }
+.diag { background:var(--card); border:1px solid var(--grid); border-left:4px solid var(--ok); border-radius:12px; padding:10px 14px; margin-bottom:14px; }
+.diag.warn { border-left-color:var(--warn); } .diag.bad { border-left-color:var(--bad); }
+.diag h2 { font-size:16px; margin:0 0 2px; }
+.diag ul { margin:4px 0 0; padding-left:18px; font-size:14px; }
+.diag li + li { margin-top:2px; }
+.diag .t { color:var(--muted); font-size:12px; }
+.ntile { background:var(--card); border:1px solid var(--grid); border-radius:10px; padding:10px 14px; outline:none; }
+.ntile:focus-visible { border-color:var(--fg); }
+.ntile .k { color:var(--muted); font-size:12px; }
+.ntile .v { font-size:24px; font-weight:600; font-variant-numeric:tabular-nums; }
+.ntile .v small { font-size:13px; font-weight:400; color:var(--muted); margin-left:4px; }
+.ntile .d { color:var(--muted); font-size:12px; min-height:18px; }
+.ntile.warn .v { color:var(--warn); } .ntile.bad .v { color:var(--bad); } .ntile.off .v { color:var(--muted); font-size:18px; }
+.rank .u { color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; text-align:right; white-space:nowrap; }
+.rank.r4 { grid-template-columns:minmax(80px,30%) 1fr auto auto; }
+.rank .v.hi { color:var(--warn); font-weight:600; }
+.stopped { background:var(--card); border:1px solid var(--bad); border-radius:12px; padding:10px 14px; margin-bottom:14px; }
 </style>
 </head>
 <body>
 <main>
   <h1 id="h1"></h1>
   <div class="sub" id="sub"></div>
-  <div class="bar" id="ranges"></div>
-  <div class="tiles" id="tiles"></div>
-  <div id="charts"></div>
+  <div class="tabs" id="tabs" role="tablist"></div>
+  <section id="pg-now" hidden></section>
+  <section id="pg-hist" hidden>
+    <div class="bar" id="ranges"></div>
+    <div class="tiles" id="tiles"></div>
+    <div id="charts"></div>
+  </section>
   <footer id="foot"></footer>
 </main>
 <script>
@@ -221,13 +251,15 @@ const tcAtCursor = (d, e, cv, padTop) => tcShow(d, { left: e.clientX, right: e.c
 // 內顯電腦：舊記錄沒有 CPU_C，但 GPU_C 就是同一個溫度區，拿來補
 if (M.gpuWarn === null) D.CPU_C = D.CPU_C.map((v, i) => v === null ? D.GPU_C[i] : v);
 
-document.title = T('機醫 RigDoc 歷史圖表', 'RigDoc history');
-document.getElementById('h1').textContent = T('機醫 RigDoc 歷史圖表', 'RigDoc history');
+// 從桌面捷徑（web.ps1 本機伺服器）打開才有即時資料；直接開 report.html 檔案只有歷史
+const LIVE = location.protocol === 'http:';
+document.title = T('機醫 RigDoc', 'RigDoc');
+document.getElementById('h1').textContent = T('機醫 RigDoc', 'RigDoc');
 document.getElementById('sub').textContent =
-  (M.model ? M.model + ' · ' : '') + T('產生於 ', 'Generated ') + M.generated + ' · v' + M.version;
+  (M.model ? M.model + ' · ' : '') + T('歷史資料產生於 ', 'History generated ') + M.generated + (LIVE ? T('（按 F5 更新）', ' (F5 to refresh)') : '') + ' · v' + M.version;
 document.getElementById('foot').textContent = T(
-  '這個網頁只在你的電腦上，不連網、不上傳任何資料。資料來源：RigDoc\\logs\\temps-年-月.csv。灰色斷開處＝關機或睡眠。',
-  'This page stays on your PC: no network access, nothing is uploaded. Source: RigDoc\\logs\\temps-YYYY-MM.csv. Gaps = powered off or asleep.');
+  '這個網頁只在你的電腦上（本機 localhost），不連外網、不上傳任何資料。歷史資料來源：RigDoc\\logs\\temps-年-月.csv。圖上斷開處＝關機或睡眠。',
+  'This page stays on your PC (localhost): no internet access, nothing is uploaded. History source: RigDoc\\logs\\temps-YYYY-MM.csv. Gaps = powered off or asleep.');
 
 const ranges = [[1, T('24 小時', '24 h')], [7, T('7 天', '7 days')], [30, T('30 天', '30 days')]];
 let days = Math.min(7, M.days);
@@ -636,13 +668,298 @@ function lineChart(card, ser, r, gap) {
   cv.addEventListener('mouseleave', () => { tcHide(); draw(); });
   window.addEventListener('resize', () => draw());
 }
-render();
+
+// ================= 現在（即時）=================
+// 資料：每 2 秒向本機伺服器（web.ps1）要一次 live；工作管理員看不到的才放：溫度、限速、跟這台電腦平常比、程式平常吃多少。
+// 「平常」＝過去 7 天開機時的中位數（中位數不會被偶爾的尖峰拉高）；程式的平常＝每小時統計的 7 天平均
+const BASE_DAYS = 7, KEEP = 10 * 60 * 1000;
+const baseFrom = (() => { const s = NOW - BASE_DAYS * 86400, i = D.t.findIndex(t => t >= s); return i < 0 ? D.t.length : i; })();
+function base(col) {
+  const v = []; for (let i = baseFrom; i < D.t.length; i++) if (D[col][i] !== null) v.push(D[col][i]);
+  if (v.length < 30) return null;   // 不到半小時的記錄，不拿來當「平常」
+  v.sort((a, b) => a - b);
+  return { med: v[Math.floor(v.length / 2)], max: v[v.length - 1], min: v[0] };
+}
+const BASE = {}; ['CPU_C', 'CPU_Core', 'GPU_C', 'SSD_C', 'FreeRAM_MB', 'CPU_Load'].forEach(c => BASE[c] = base(c));
+const APPBASE = new Map();
+{ const ag = appAgg({ i0: baseFrom, i1: D.t.length, start: NOW - BASE_DAYS * 86400, end: NOW });
+  ag.list.forEach(o => APPBASE.set(o.name, { cpu: o.cpu, cpuMax: o.cpuMax, ram: o.seen ? o.ram * ag.mins / o.seen : null, ramMax: o.ramMax })); }
+const HIST = [];   // 最近 10 分鐘的即時資料，畫小圖用
+let L = null, fails = 0, tab = 'now', nowBuilt = false;
+const pgNow = document.getElementById('pg-now'), pgHist = document.getElementById('pg-hist');
+const isThrottled = L => L.ac && L.perf !== null && L.cpu >= 25 && L.perf < M.throttlePerf;
+const usual = v => T('平常 ', 'usual ') + v;
+const notEnough = T('記錄還不夠（要開機滿半小時）', 'not enough records yet (needs 30 min)');
+// 程式現在吃得比平常多很多：CPU ≥15% 且 ≥ 平常 3 倍＋5；記憶體 ≥1 GB 且 ≥ 平常 2 倍
+const cpuHi = (n, v) => { const b = APPBASE.get(n); return v >= 15 && (!b || v >= b.cpu * 3 + 5); };
+const ramHi = (n, v) => { const b = APPBASE.get(n); return !!(b && b.ram !== null && v >= 1024 && v >= b.ram * 2); };
+
+// 白話診斷：bad＝有狀況、warn＝要注意、info＝順便告訴你
+function diagnose(L) {
+  const out = [], add = (lvl, text) => out.push({ lvl, text });
+  if (isThrottled(L)) add('bad', T('CPU 在忙卻跑不快（效能只有 ' + L.perf + '%）：硬體正在限速。常見原因：過熱、顯卡搶功耗、蓋著螢幕用。',
+                                   'The CPU is busy but slow (performance ' + L.perf + '%): the hardware is throttling. Usual causes: heat, the GPU taking the power budget, lid closed.'));
+  if (L.tzLimit && L.tzLimit < 100) add('bad', T('主機板因為溫度正在壓低 CPU 速度（只剩 ' + L.tzLimit + '%）。', 'The firmware is slowing the CPU because of heat (down to ' + L.tzLimit + '%).'));
+  if (L.cpuT !== null) {
+    if (L.cpuT >= M.cpuWarn) add('bad', T('CPU 過熱（' + L.cpuT + '°C，警戒線 ' + M.cpuWarn + '°C）。', 'CPU overheating (' + L.cpuT + '°C, limit ' + M.cpuWarn + '°C).'));
+    else if (L.cpuT >= M.cpuWarn - 10) add('warn', T('CPU 偏熱（' + L.cpuT + '°C）。', 'CPU running hot (' + L.cpuT + '°C).'));
+    else if (BASE.CPU_C && L.cpuT - BASE.CPU_C.med >= 15) add('info', T('CPU 溫度比平常高 ' + Math.round(L.cpuT - BASE.CPU_C.med) + '°C（平常約 ' + Math.round(BASE.CPU_C.med) + '°C），還沒到警戒線。',
+                                                                         'CPU is ' + Math.round(L.cpuT - BASE.CPU_C.med) + '°C warmer than usual (usually ~' + Math.round(BASE.CPU_C.med) + '°C), still below the limit.'));
+  }
+  if (L.nv && L.nv.temp !== null && M.gpuWarn !== null) {
+    if (L.nv.temp >= M.gpuWarn) add('bad', T('顯卡過熱（' + L.nv.temp + '°C，警戒線 ' + M.gpuWarn + '°C）。', 'GPU overheating (' + L.nv.temp + '°C, limit ' + M.gpuWarn + '°C).'));
+    else if (L.nv.temp >= M.gpuWarn - 7) add('warn', T('顯卡偏熱（' + L.nv.temp + '°C）。', 'GPU running hot (' + L.nv.temp + '°C).'));
+  }
+  if (L.ssd !== null && L.ssd >= M.ssdWarn) add('bad', T('SSD 過熱（' + L.ssd + '°C）。', 'SSD overheating (' + L.ssd + '°C).'));
+  const topRam = L.topRam[0];
+  if (L.memFree < M.ramLow) add('bad', T('記憶體快用完（剩 ' + L.memFree + ' MB）', 'Almost out of memory (' + L.memFree + ' MB free)') + (topRam ? T('，最吃的是 ' + topRam[0] + ' ' + fmtMB(topRam[1]) + '。', '; biggest user: ' + topRam[0] + ' ' + fmtMB(topRam[1]) + '.') : ''));
+  else if ((L.memTotal - L.memFree) / L.memTotal >= 0.92) add('warn', T('記憶體用了 9 成以上。', 'Over 90% of memory in use.'));
+  L.topCpu.filter(([n, v]) => cpuHi(n, v)).slice(0, 2).forEach(([n, v]) => { const b = APPBASE.get(n);
+    add('info', b ? T(n + ' 現在吃 ' + v.toFixed(1) + '% CPU，平常約 ' + b.cpu.toFixed(1) + '%。', n + ' is using ' + v.toFixed(1) + '% CPU now; usually ~' + b.cpu.toFixed(1) + '%.')
+                  : T(n + ' 現在吃 ' + v.toFixed(1) + '% CPU（過去 7 天沒看過它這麼忙）。', n + ' is using ' + v.toFixed(1) + '% CPU (not seen this busy in the past 7 days).')); });
+  L.topRam.filter(([n, v]) => ramHi(n, v)).slice(0, 2).forEach(([n, v]) =>
+    add('info', T(n + ' 現在用 ' + fmtMB(v) + ' 記憶體，平常約 ' + fmtMB(APPBASE.get(n).ram) + '；一直變多的話重開它就會釋放。',
+                  n + ' is using ' + fmtMB(v) + ' of memory, usually ~' + fmtMB(APPBASE.get(n).ram) + '; if it keeps growing, restarting it frees the memory.')));
+  return out;
+}
+
+// 溫度格：現在、平常、7 天最高、警戒線
+function tempTile(k, label, v, warn, crit, b, note, about) {
+  return { k, label, v: v === null ? '—' : v, unit: v === null ? '' : '°C', cls: v === null ? 'off' : v >= crit ? 'bad' : v >= warn ? 'warn' : '',
+    d: [b ? usual(Math.round(b.med) + '°C') : '', note].filter(Boolean).join(' · '),
+    tip: { sections: [
+      { label: T('現在', 'Now'), values: v === null ? [] : [v + '°C'], emptyText: T('讀不到', 'unavailable') },
+      { label: T('平常', 'Usual'), values: b ? [Math.round(b.med) + '°C' + T('（過去 7 天中位數）', ' (7-day median)')] : [], emptyText: notEnough },
+      { label: T('7 天最高', '7-day max'), values: b ? [b.max + '°C'] : [], emptyText: notEnough },
+      { label: T('警戒線', 'Limit'), values: [crit + '°C'] },
+      ...(about ? [{ label: T('說明', 'About'), values: [about] }] : [])] } };
+}
+function nowTiles(L) {
+  const t = [], ghz = L.perf !== null && L.baseMHz ? (L.baseMHz * L.perf / 100000).toFixed(1) : null, thr = isThrottled(L);
+  t.push({ k: 'cpu', label: 'CPU', v: L.cpu === null ? '—' : L.cpu, unit: '%', cls: thr ? 'bad' : '',
+    d: L.perf === null ? '' : T('效能 ', 'perf ') + L.perf + '%' + (ghz ? T('（約 ' + ghz + ' GHz）', ' (~' + ghz + ' GHz)') : ''),
+    tip: { warning: thr ? T('⚠ 在忙卻跑不快：硬體正在限速', '⚠ Busy but slow: the hardware is throttling') : undefined, sections: [
+      { label: T('負載', 'Load'), values: [L.cpu + '%'] },
+      { label: T('效能', 'Performance'), values: L.perf === null ? [] : [L.perf + '%' + (ghz ? '（' + ghz + ' GHz）' : '')], emptyText: T('讀不到', 'unavailable') },
+      { label: T('平常負載', 'Usual load'), values: BASE.CPU_Load ? [Math.round(BASE.CPU_Load.med) + '%'] : [], emptyText: notEnough },
+      { label: T('說明', 'About'), values: [T('效能 % ＝實際速度 ÷ 基礎時脈。閒著時低是正常省電；插電、在忙（負載 ≥25%）卻低於 ' + M.throttlePerf + '%＝被限速。',
+                                                'Performance % = actual speed ÷ base clock. Low while idle is normal power saving; plugged in, busy (load ≥25%) and below ' + M.throttlePerf + '% = throttled.')] }] } });
+  t.push(tempTile('cpuT', T('CPU 溫度', 'CPU temp'), L.cpuT, M.cpuWarn - 10, M.cpuWarn, BASE.CPU_C, L.cpuT === null ? T('這台電腦沒提供', 'not reported by this PC') : '',
+    T('主機板溫度區（CPU 附近），不是核心溫度。', 'Firmware thermal zone near the CPU, not the core sensor.') + (L.hasNv ? '' : T('內顯跟 CPU 同一顆晶片，這也是顯卡溫度。', ' The integrated GPU shares the die, so this is its temperature too.'))));
+  if (L.core !== null) t.push(tempTile('core', T('CPU 核心（精準）', 'CPU cores (precise)'), L.core, 85, 95, BASE.CPU_Core,
+    L.loggedAt ? L.loggedAt.slice(11, 16) + T(' 的記錄', ' record') : '', T('精準溫度模組讀的晶片核心溫度；要系統管理員才讀得到，所以取背景每分鐘的記錄。', 'Core temperature from the precise module; it needs admin rights, so this is the latest per-minute record.')));
+  const used = L.memTotal - L.memFree, usedP = Math.round(used * 100 / L.memTotal);
+  t.push({ k: 'mem', label: T('記憶體', 'Memory'), v: usedP, unit: '%', cls: L.memFree < M.ramLow || usedP >= 92 ? 'bad' : usedP >= 80 ? 'warn' : '',
+    d: T('已用 ', 'used ') + (used / 1024).toFixed(1) + ' / ' + (L.memTotal / 1024).toFixed(1) + ' GB' + (BASE.FreeRAM_MB ? ' · ' + T('平常剩 ', 'usually ') + (BASE.FreeRAM_MB.med / 1024).toFixed(1) + T(' GB', ' GB free') : ''),
+    tip: { sections: [
+      { label: T('已用', 'Used'), values: [fmtMB(used) + '（' + usedP + '%）'] }, { label: T('可用', 'Free'), values: [fmtMB(L.memFree)] },
+      { label: T('平常可用', 'Usually free'), values: BASE.FreeRAM_MB ? [fmtMB(BASE.FreeRAM_MB.med)] : [], emptyText: notEnough },
+      { label: T('7 天最少', '7-day lowest'), values: BASE.FreeRAM_MB ? [fmtMB(BASE.FreeRAM_MB.min)] : [], emptyText: notEnough },
+      { label: T('警戒線', 'Limit'), values: [T('可用低於 ', 'free below ') + M.ramLow + ' MB'] }] } });
+  if (L.nv) {
+    t.push({ k: 'gpu', label: T('顯卡', 'GPU'), v: L.nv.load === null ? '—' : L.nv.load, unit: '%', cls: '',
+      d: [L.nv.watt !== null ? L.nv.watt + ' W' : '', L.nv.vramUsed !== null ? T('顯示記憶體 ', 'VRAM ') + L.nv.vramUsed + '/' + L.nv.vramTotal + ' MB' : ''].filter(Boolean).join(' · '),
+      tip: { sections: [{ label: T('顯卡', 'GPU'), values: [L.nv.name] }, { label: T('負載', 'Load'), values: [L.nv.load + '%'] },
+        { label: T('功耗', 'Power'), values: L.nv.watt !== null ? [L.nv.watt + ' W'] : [], emptyText: T('讀不到', 'unavailable') },
+        { label: T('顯示記憶體', 'VRAM'), values: [L.nv.vramUsed + ' / ' + L.nv.vramTotal + ' MB'] }] } });
+    t.push(tempTile('gpuT', T('顯卡溫度', 'GPU temp'), L.nv.temp, M.gpuWarn - 7, M.gpuWarn, BASE.GPU_C, '', ''));
+  } else {
+    if (L.nvSleep) t.push({ k: 'nv', label: T('獨顯', 'dGPU'), v: T('休眠中', 'Sleeping'), unit: '', cls: 'off', d: T('沒有程式在用，不叫醒它（省電）', 'Nothing is using it; not waking it (saves power)'),
+      tip: { content: T('NVIDIA 獨顯沒在用時會休眠省電。去讀它的溫度會把它叫醒、多耗電，所以休眠時刻意不讀。', 'The NVIDIA GPU sleeps when unused. Reading it would wake it up and use power, so RigDoc does not read it while it sleeps.') } });
+    t.push({ k: 'igpu', label: L.nvSleep ? T('內顯', 'iGPU') : T('顯卡', 'GPU'), v: L.gpuLoad === null ? '—' : L.gpuLoad, unit: '%', cls: '', d: L.gpuName || '',
+      tip: { sections: [{ label: T('顯卡', 'GPU'), values: [L.gpuName] }, { label: T('負載', 'Load'), values: L.gpuLoad === null ? [] : [L.gpuLoad + '%'], emptyText: T('讀不到', 'unavailable') },
+        { label: T('說明', 'About'), values: [T('3D 引擎這 2 秒的平均負載。溫度跟 CPU 同一顆晶片，看「CPU 溫度」。', 'Average 3D engine load over the last 2 s. Its temperature is the CPU temperature.')] }] } });
+  }
+  t.push(tempTile('ssd', T('SSD 溫度', 'SSD temp'), L.ssd, M.ssdWarn - 10, M.ssdWarn, BASE.SSD_C,
+    L.ssd === null ? T('還沒有記錄', 'no record yet') : L.loggedAt ? L.loggedAt.slice(11, 16) + T(' 的記錄', ' record') : '',
+    T('讀 SSD 溫度要系統管理員權限，所以取背景每分鐘的記錄；有多顆硬碟時是最熱的那顆。', 'Reading the SSD temperature needs admin rights, so this is the latest per-minute record; with several drives it is the hottest one.')));
+  t.push({ k: 'disk', label: T('硬碟', 'Disk'), v: Math.round(L.disk), unit: '%', cls: L.disk >= 95 ? 'warn' : '',
+    d: T('讀 ', 'read ') + L.diskR + ' MB/s · ' + T('寫 ', 'write ') + L.diskW + ' MB/s',
+    tip: { content: T('硬碟忙碌程度。長時間接近 100% 會讓開程式、存檔變慢。', 'How busy the disks are. Staying near 100% makes opening programs and saving slow.') } });
+  return t;
+}
+
+// 最近 10 分鐘的小圖（同歷史圖表的畫法：斷線、警戒線、懸停卡跟著游標）
+function liveChart(parent, title, note, series, opts) {
+  const card = document.createElement('div'); card.className = 'card';
+  card.innerHTML = '<h2></h2><div class="note"></div><div class="legend"></div><div class="wrap"><canvas style="height:160px"></canvas></div>';
+  card.querySelector('h2').textContent = title; card.querySelector('.note').textContent = note;
+  const lg = card.querySelector('.legend');
+  series.forEach(s => { const sp = document.createElement('span'); sp.innerHTML = '<i></i>'; sp.firstChild.style.background = css(s.color); sp.append(s.label); lg.appendChild(sp); });
+  (opts.lines || []).forEach(l => { const sp = document.createElement('span'); sp.innerHTML = '<i></i>'; sp.firstChild.style.background = css('--bad'); sp.append(l.label); lg.appendChild(sp); });
+  parent.appendChild(card);
+  const cv = card.querySelector('canvas'), pad = { l: 44, r: 10, t: 8, b: 22 };
+  let geo = null, hx;
+  function draw() {
+    const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+    if (!W) return;
+    cv.width = W * dpr; cv.height = H * dpr;
+    const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    const end = Date.now(), start = end - KEEP, max = typeof opts.max === 'function' ? opts.max() : opts.max;
+    const x = ts => pad.l + (ts - start) / KEEP * (W - pad.l - pad.r);
+    const y = v => pad.t + (1 - (v - opts.min) / (max - opts.min)) * (H - pad.t - pad.b);
+    geo = { W, start };
+    g.font = '11px Segoe UI, sans-serif'; g.fillStyle = css('--muted'); g.strokeStyle = css('--grid'); g.lineWidth = 1;
+    for (let k = 0; k <= 4; k++) { const v = opts.min + (max - opts.min) * k / 4, yy = Math.round(y(v)) + .5;
+      g.beginPath(); g.moveTo(pad.l, yy); g.lineTo(W - pad.r, yy); g.stroke(); g.textAlign = 'right'; g.fillText(Math.round(v) + opts.unit, pad.l - 6, yy + 4); }
+    g.textAlign = 'center';
+    for (let m = 10; m >= 0; m -= 2) g.fillText(m ? T(m + ' 分前', m + ' min ago') : T('現在', 'now'), x(end - m * 60000), H - 6);
+    (opts.lines || []).forEach(l => { g.strokeStyle = css('--bad'); g.setLineDash([4, 4]); const yy = Math.round(y(l.v)) + .5;
+      g.beginPath(); g.moveTo(pad.l, yy); g.lineTo(W - pad.r, yy); g.stroke(); g.setLineDash([]); });
+    series.forEach(s => {
+      g.strokeStyle = css(s.color); g.lineWidth = 1.5; g.beginPath();
+      let on = false, prev = null;
+      HIST.forEach(h => { const v = h[s.key];
+        if (v === null || v === undefined || (prev !== null && h.ts - prev > 10000)) on = false;   // 斷線：沒資料或中間停超過 10 秒
+        if (v !== null && v !== undefined) { const xx = x(h.ts), yy = y(Math.min(max, Math.max(opts.min, v))); on ? g.lineTo(xx, yy) : g.moveTo(xx, yy); on = true; }
+        prev = h.ts; });
+      g.stroke();
+    });
+    if (hx !== undefined) { g.strokeStyle = css('--muted'); g.beginPath(); g.moveTo(hx + .5, pad.t); g.lineTo(hx + .5, H - pad.b); g.stroke(); }
+  }
+  cv.addEventListener('mousemove', e => {
+    const mx = e.clientX - cv.getBoundingClientRect().left;
+    if (!geo || mx < pad.l || !HIST.length) { hx = undefined; tcHide(); draw(); return; }
+    const ts = geo.start + (mx - pad.l) / (geo.W - pad.l - pad.r) * KEEP;
+    let best = null; HIST.forEach(h => { if (!best || Math.abs(h.ts - ts) < Math.abs(best.ts - ts)) best = h; });
+    hx = mx; draw();
+    if (!best || Math.abs(best.ts - ts) > 10000) { tcHide(); return; }
+    const sections = [{ label: T('時間', 'Time'), values: [new Date(best.ts).toLocaleTimeString(zh ? 'zh-TW' : 'en-US', { hour12: false })] }];
+    series.forEach(s => sections.push({ label: s.label, values: best[s.key] === null || best[s.key] === undefined ? [] : [best[s.key] + (s.unit || opts.unit)], emptyText: T('沒有記錄', 'not recorded') }));
+    tcAtCursor({ sections }, e, cv, pad.t);
+  });
+  cv.addEventListener('mouseleave', () => { hx = undefined; tcHide(); draw(); });
+  return draw;
+}
+
+// 程式排行（現在）：名稱｜長條｜現在｜平常；比平常多很多的數字標琥珀色。列固定 8 列、原地更新，懸停卡才不會被重畫打斷
+function rankCard(parent, title, note, kind) {
+  const c = document.createElement('div'); c.className = 'card';
+  c.innerHTML = '<h2></h2><div class="note"></div><div class="rank r4"></div><div class="empty" style="padding:12px 0" hidden></div>';
+  c.querySelector('h2').textContent = title; c.querySelector('.note').textContent = note;
+  const box = c.querySelector('.rank'), empty = c.querySelector('.empty');
+  empty.textContent = kind === 'cpu' ? T('都很閒，沒有程式超過 0.5%', 'All idle: nothing above 0.5%') : T('讀不到程式清單', 'Could not read the program list');
+  const fmt = v => kind === 'cpu' ? v.toFixed(1) + '%' : fmtMB(v);
+  const rows = [];
+  for (let i = 0; i < 8; i++) {
+    const cells = ['n', 'b', 'v', 'u'].map(k => { const d = document.createElement('div'); d.className = k; box.appendChild(d); return d; });
+    cells[1].appendChild(document.createElement('i'));
+    const row = { cells, tip: null }; cells.forEach(d => tipCard(d, () => row.tip)); rows.push(row);
+  }
+  parent.appendChild(c);
+  return list => {
+    empty.hidden = list.length > 0;
+    const max = Math.max(1e-9, ...list.map(x => x[1]));
+    rows.forEach((row, i) => {
+      const it = list[i]; row.cells.forEach(d => d.style.display = it ? '' : 'none');
+      if (!it) { row.tip = null; return; }
+      const [n, v] = it, b = APPBASE.get(n), u = b ? (kind === 'cpu' ? b.cpu : b.ram) : null, cat = catOf(n), hi = kind === 'cpu' ? cpuHi(n, v) : ramHi(n, v);
+      row.cells[0].textContent = n;
+      row.cells[1].firstChild.style.width = (v / max * 100) + '%'; row.cells[1].firstChild.style.background = catColor(cat);
+      row.cells[2].textContent = fmt(v); row.cells[2].classList.toggle('hi', hi);
+      row.cells[3].textContent = u === null ? '' : usual(fmt(u));
+      row.tip = { warning: hi ? T('⚠ 比平常多很多', '⚠ Much more than usual') : undefined, sections: [
+        { label: T('程式', 'Program'), values: [n] }, { label: T('類別', 'Category'), values: [cat] }, { label: T('現在', 'Now'), values: [fmt(v)] },
+        { label: T('平常', 'Usual'), values: u === null ? [] : [fmt(u) + T('（過去 7 天平均）', ' (7-day average)')], emptyText: T('過去 7 天沒記到它', 'not recorded in the past 7 days') },
+        { label: T('7 天最高', '7-day max'), values: b ? [fmt(kind === 'cpu' ? b.cpuMax : b.ramMax)] : [], emptyText: '—' }] };
+    });
+  };
+}
+
+let drawTemp = null, drawLoad = null, setCpuRank = null, setRamRank = null;
+function buildNow() {
+  nowBuilt = true; pgNow.textContent = '';
+  if (!LIVE) {
+    const c = document.createElement('div'); c.className = 'card'; c.style.padding = '14px';
+    c.textContent = T('這是存下來的網頁檔，只有歷史。要看「現在」，請點桌面的「機醫 RigDoc」捷徑。', 'This is a saved copy with history only. For the live view, open the "RigDoc" desktop shortcut.');
+    pgNow.appendChild(c); return;
+  }
+  pgNow.innerHTML = '<div class="stopped" hidden></div><div class="diag"><h2></h2><ul></ul><div class="t"></div></div><div class="tiles" id="ntiles"></div><div id="ncharts"></div><div class="cols2" id="nranks"></div>';
+  pgNow.querySelector('.stopped').textContent = T('即時資料停了：太久沒人看時會自動結束。再點一次桌面的「機醫 RigDoc」就好。', 'Live data stopped: it ends by itself after a while unwatched. Open the "RigDoc" desktop shortcut again.');
+  pgNow.querySelector('.diag h2').textContent = T('讀取中…', 'Loading…');
+  const nc = pgNow.querySelector('#ncharts'), nr = pgNow.querySelector('#nranks');
+  const tempS = [{ key: 'cpuT', label: T('CPU 溫度', 'CPU temp'), color: '--cpu' }];
+  if (D.CPU_Core.some(v => v !== null)) tempS.unshift({ key: 'core', label: T('CPU 核心（精準，每分鐘）', 'CPU cores (precise, per minute)'), color: '--bad' });
+  if (M.gpuWarn !== null) tempS.push({ key: 'gpuT', label: T('顯卡溫度', 'GPU temp'), color: '--gpu' });
+  drawTemp = liveChart(nc, T('最近 10 分鐘：溫度', 'Last 10 minutes: temperature'), T('開著這一頁時才有；關掉再開會重新累積。', 'Collected while this page is open; starts over when reopened.'),
+    tempS, { min: 0, max: 120, unit: '°', lines: [{ v: M.cpuWarn, label: T('CPU 警戒線 ', 'CPU limit ') + M.cpuWarn + '°C' }] });
+  drawLoad = liveChart(nc, T('最近 10 分鐘：負載', 'Last 10 minutes: load'), T('效能 % 超過 100＝正在加速（Turbo）；在忙時掉很低＝被限速。', 'Performance above 100% = turbo boost; dropping low while busy = throttled.'),
+    [{ key: 'cpu', label: T('CPU 負載', 'CPU load'), color: '--load' }, { key: 'perf', label: T('CPU 效能', 'CPU perf'), color: '--perf' },
+     { key: 'gpu', label: T('顯卡負載', 'GPU load'), color: '--gpu' }, { key: 'mem', label: T('記憶體已用', 'Memory used'), color: '--ram' }],
+    { min: 0, max: () => Math.max(100, Math.ceil(HIST.reduce((a, h) => Math.max(a, h.perf || 0), 0) / 100) * 100), unit: '%' });   // 刻度才會是整數（0、50、100…）
+  setCpuRank = rankCard(nr, T('現在最吃 CPU', 'Top CPU now'), T('佔整顆 CPU 的 %，同名程序合併；「平常」是過去 7 天平均，琥珀色＝比平常多很多。', 'Share of the whole CPU, same-name processes combined. "Usual" = 7-day average; amber = much more than usual.'), 'cpu');
+  setRamRank = rankCard(nr, T('現在最吃記憶體', 'Top memory now'), T('同名程序合併；「平常」是過去 7 天開著時的平均，琥珀色＝比平常多很多（可能越吃越多）。', 'Same-name processes combined. "Usual" = 7-day average while running; amber = much more than usual (may be growing).'), 'ram');
+}
+
+function renderNow() {
+  if (!nowBuilt) buildNow();
+  if (!LIVE || !L) return;
+  // 診斷
+  const dg = diagnose(L), lvl = dg.some(x => x.lvl === 'bad') ? 'bad' : dg.some(x => x.lvl === 'warn') ? 'warn' : '';
+  const box = pgNow.querySelector('.diag'); box.className = 'diag' + (lvl ? ' ' + lvl : '');
+  box.querySelector('h2').textContent = lvl === 'bad' ? T('⚠ 有狀況', '⚠ Something is wrong') : lvl === 'warn' ? T('要注意', 'Keep an eye on it') : T('✓ 一切正常', '✓ All good');
+  const ul = box.querySelector('ul'); ul.textContent = '';
+  dg.forEach(x => { const li = document.createElement('li'); li.textContent = x.text; ul.appendChild(li); });
+  ul.hidden = !dg.length;
+  box.querySelector('.t').textContent = L.t + T(' 更新 · 每 2 秒 · ', ' · every 2 s · ') + (L.ac ? T('插電', 'plugged in') : T('用電池（效能低是正常省電，不算限速）', 'on battery (low performance is normal power saving)'));
+  // 數字格：格子組成變了（例如獨顯醒來）才重建，平常原地更新
+  const el = pgNow.querySelector('#ntiles'), ts = nowTiles(L);
+  if (el.dataset.keys !== ts.map(x => x.k).join()) {
+    el.textContent = ''; el.dataset.keys = ts.map(x => x.k).join();
+    ts.forEach(x => { const d = document.createElement('div'); d.className = 'ntile'; d.tabIndex = 0; d.dataset.k = x.k;
+      d.innerHTML = '<div class="k"></div><div class="v"></div><div class="d"></div>'; tipCard(d, () => d._tip); el.appendChild(d); });
+  }
+  ts.forEach((x, i) => { const d = el.children[i]; d.className = 'ntile' + (x.cls ? ' ' + x.cls : ''); d._tip = x.tip;
+    d.children[0].textContent = x.label; d.children[1].textContent = x.v;
+    if (x.unit) { const s = document.createElement('small'); s.textContent = x.unit; d.children[1].appendChild(s); }
+    d.children[2].textContent = x.d; });
+  drawTemp(); drawLoad();
+  setCpuRank(L.topCpu); setRamRank(L.topRam);
+}
+
+// 每 2 秒要一次；在「歷史」分頁或視窗看不到時改 30 秒一次（只是讓伺服器知道網頁還開著）
+let pollTimer = null, polling = false;
+async function poll() {
+  clearTimeout(pollTimer); if (polling) return; polling = true;
+  try {
+    const r = await fetch('live', { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status);
+    L = await r.json(); fails = 0;
+    const used = Math.round((L.memTotal - L.memFree) * 100 / L.memTotal);
+    HIST.push({ ts: Date.now(), cpu: L.cpu, perf: L.perf, cpuT: L.cpuT, core: L.core, gpuT: L.nv ? L.nv.temp : null, gpu: L.nv ? L.nv.load : L.gpuLoad, mem: used });
+    while (HIST.length && HIST[0].ts < Date.now() - KEEP) HIST.shift();
+    if (nowBuilt) pgNow.querySelector('.stopped').hidden = true;
+    if (tab === 'now') renderNow();
+  } catch (e) {
+    if (++fails >= 3 && nowBuilt) pgNow.querySelector('.stopped').hidden = false;
+  }
+  polling = false;
+  pollTimer = setTimeout(poll, tab === 'now' && !document.hidden ? 2000 : 30000);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && tab === 'now' && LIVE) poll(); });
+window.addEventListener('resize', () => { if (tab === 'now' && drawTemp) { drawTemp(); drawLoad(); } });
+
+// ================= 分頁 =================
+const tabsEl = document.getElementById('tabs');
+[['now', T('現在', 'Now')], ['hist', T('歷史', 'History')]].forEach(([k, lab]) => {
+  const b = document.createElement('button'); b.textContent = lab; b.dataset.k = k; b.setAttribute('role', 'tab');
+  b.onclick = () => setTab(k); tabsEl.appendChild(b); });
+function setTab(k) {
+  tab = k; tcHide();
+  [...tabsEl.children].forEach(b => { b.classList.toggle('on', b.dataset.k === k); b.setAttribute('aria-selected', b.dataset.k === k); });
+  pgNow.hidden = k !== 'now'; pgHist.hidden = k !== 'hist';
+  history.replaceState(null, '', k === 'hist' ? '#history' : '#now');
+  if (k === 'hist') render();   // 藏起來時畫布寬度是 0，切過來才畫
+  else { renderNow(); if (LIVE) poll(); }
+}
+// 從捷徑打開預設「現在」；直接開存下來的檔案預設「歷史」；網址帶 #history／#now 就照它
+setTab(location.hash === '#history' ? 'hist' : location.hash === '#now' ? 'now' : LIVE ? 'now' : 'hist');
 </script>
 </body>
 </html>
 '@
 $html = $html.Replace('__LANG__', $(if ($script:RigLang -eq 'zh') { 'zh-Hant-TW' } else { 'en' })).
-              Replace('__TITLE__', (L '機醫 RigDoc 歷史圖表' 'RigDoc history')).
+              Replace('__TITLE__', (L '機醫 RigDoc' 'RigDoc')).
               Replace('__DATA__', $json)
 [IO.File]::WriteAllText($out, $html, (New-Object Text.UTF8Encoding $false))
 if (-not $NoOpen) { Start-Process $out }
