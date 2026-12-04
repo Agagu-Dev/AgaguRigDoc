@@ -5,8 +5,10 @@ $dest = Join-Path $env:USERPROFILE 'RigDoc'
 $old  = Join-Path $env:USERPROFILE 'HWMonitor'
 $oldTasks = 'HWMonitor-Temps', 'HWMonitor-AlertCheck', 'HWMonitor-DailyReport'
 . (Join-Path $PSScriptRoot 'lang.ps1')
-# 桌面捷徑名稱（兩種語言都列出來，換語言重裝時才清得掉另一種）
-$lnkNames = @{ zh = '機醫 RigDoc.lnk', '機醫 RigDoc 歷史圖表.lnk'; en = 'RigDoc.lnk', 'RigDoc History.lnk' }
+# 桌面捷徑名稱（兩種語言都列出來，換語言重裝時才清得掉另一種）。
+# 1.0.7 起只有一個捷徑（網頁分「現在」「歷史」分頁），1.0.6 以前的「歷史圖表」捷徑列在 $oldLnks 讓重裝時清掉
+$lnkNames = @{ zh = '機醫 RigDoc.lnk'; en = 'RigDoc.lnk' }
+$oldLnks  = '機醫 RigDoc 歷史圖表.lnk', 'RigDoc History.lnk'
 
 if (-not $Elevated) {
     Write-Host (L '== 機醫 RigDoc 安裝 ==' '== RigDoc setup ==') -ForegroundColor Cyan
@@ -15,6 +17,8 @@ if (-not $Elevated) {
         Copy-Item (Join-Path $PSScriptRoot '*') $dest -Recurse -Force
     }
     Get-ChildItem $dest -Recurse -File | Unblock-File
+    # 1.0.6 以前的即時小黑窗已併進網頁的「現在」分頁
+    Remove-Item (Join-Path $dest 'live-view.ps1') -ErrorAction SilentlyContinue
 
     # 舊版分享版才有 live-view.ps1（作者自用的 HWMonitor 資料夾沒有，不會被誤動）
     $hadOld = Test-Path (Join-Path $old 'live-view.ps1')
@@ -45,21 +49,15 @@ if (-not $Elevated) {
 
     $desktop = [Environment]::GetFolderPath('Desktop')
     if ($hadOld) { Remove-Item (Join-Path $desktop '即時效能監控.lnk') -ErrorAction SilentlyContinue }
-    $lnkNames.zh + $lnkNames.en | ForEach-Object { Remove-Item (Join-Path $desktop $_) -ErrorAction SilentlyContinue }
-    $names = $lnkNames[$script:RigLang]
+    @($lnkNames.zh, $lnkNames.en) + $oldLnks | ForEach-Object { Remove-Item (Join-Path $desktop $_) -ErrorAction SilentlyContinue }
+    $lnkName = $lnkNames[$script:RigLang]
+    # 開本機網頁伺服器（web.ps1）並用預設瀏覽器打開，視窗隱藏
     $ws  = New-Object -ComObject WScript.Shell
-    $lnk = $ws.CreateShortcut((Join-Path $desktop $names[0]))
+    $lnk = $ws.CreateShortcut((Join-Path $desktop $lnkName))
     $lnk.TargetPath       = 'powershell.exe'
-    $lnk.Arguments        = "-NoProfile -ExecutionPolicy Bypass -File `"$dest\live-view.ps1`""
+    $lnk.Arguments        = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$dest\web.ps1`""
     $lnk.WorkingDirectory = $dest
     $lnk.IconLocation     = "$dest\icons\rigdoc.ico,0"   # 圖示由 分享版\tools\make-icons.ps1 產生
-    $lnk.Save()
-    # 歷史圖表：產生本機網頁後用預設瀏覽器打開，視窗隱藏
-    $lnk = $ws.CreateShortcut((Join-Path $desktop $names[1]))
-    $lnk.TargetPath       = 'powershell.exe'
-    $lnk.Arguments        = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$dest\report.ps1`""
-    $lnk.WorkingDirectory = $dest
-    $lnk.IconLocation     = "$dest\icons\rigdoc-history.ico,0"
     $lnk.Save()
 
     # 有裝 Claude Code（有 %USERPROFILE%\.claude）就順便裝 skill，讓 Claude 被問到效能／溫度時會來查機醫記錄
@@ -91,8 +89,7 @@ if (-not $Elevated) {
     Write-Host ''
     $ver = "$(Get-Content (Join-Path $dest 'VERSION') -TotalCount 1 -Encoding UTF8)".Trim()
     Write-Host (L "安裝完成！（版本 $ver）" "Setup complete! (version $ver)") -ForegroundColor Green
-    Write-Host (L "・桌面多了「$($names[0] -replace '\.lnk$')」，點兩下就能看即時狀態" "- Desktop shortcut ""$($names[0] -replace '\.lnk$')"": double-click for live status")
-    Write-Host (L "・桌面多了「$($names[1] -replace '\.lnk$')」，點兩下用瀏覽器看最近 30 天的圖表" "- Desktop shortcut ""$($names[1] -replace '\.lnk$')"": double-click for 30-day charts in your browser")
+    Write-Host (L "・桌面多了「$($lnkName -replace '\.lnk$')」，點兩下用瀏覽器打開：「現在」分頁看即時狀態，「歷史」分頁看最近 30 天的圖表" "- Desktop shortcut ""$($lnkName -replace '\.lnk$')"": double-click to open it in your browser: ""Now"" for live status, ""History"" for 30-day charts")
     Write-Host (L '・背景每分鐘記錄一次；過熱、CPU 被限速、記憶體不足會跳通知' '- Records every minute in the background; notifies you about overheating, CPU throttling and low memory')
     Write-Host (L "・記錄檔在 $dest\logs" "- Records are in $dest\logs")
     Write-Host (L "・報告時間（預設每天 22:00，可改成一天兩次）在 $dest\settings.txt，用記事本改" "- Report times (default daily at 22:00, can be twice a day) are in $dest\settings.txt; edit with Notepad")

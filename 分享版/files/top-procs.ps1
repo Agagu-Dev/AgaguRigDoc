@@ -1,5 +1,5 @@
 ﻿# 「誰在吃效能」：log-temps.ps1 每分鐘記下最吃 CPU、最吃記憶體的前三名程式（Top_CPU／Top_RAM 欄），
-# alert-check.ps1、live-view.ps1、summary.ps1 dot-source 這個檔來讀。
+# alert-check.ps1、web.ps1、summary.ps1 dot-source 這個檔來讀。
 # 只記程式名稱（例：chrome），不記視窗標題、開了什麼檔案或網址、命令列參數。
 # 同名的多個程序（瀏覽器的分頁、外掛等）合併成一筆，看起來跟工作管理員的「應用程式」分組差不多。
 
