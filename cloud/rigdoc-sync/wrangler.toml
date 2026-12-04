@@ -1,0 +1,9 @@
+# 機醫 RigDoc 同步中繼。部署步驟見 README.md
+name = "rigdoc-sync"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[[kv_namespaces]]
+binding = "KV"
+id = "96de5761fe0946af82de59dbdaf24b28"

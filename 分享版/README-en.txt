@@ -14,7 +14,7 @@ The language follows your Windows display language (Chinese or English). To forc
 RigDoc\lang.txt containing en or zh.
 
 [What you get]
-- Desktop "RigDoc": opens a page in your browser with two tabs (it stays on your PC; no internet access):
+- Desktop "RigDoc": opens a page in your browser with three tabs (it stays on your PC; nothing is uploaded by default, see Privacy):
   "Now" updates every 2 s and shows what Task Manager does not: a plain-words check-up
   ("All good" / "busy but slow: the hardware is throttling" / overheating / low memory),
   CPU / GPU / SSD temperatures compared with what is usual for this PC (7-day median),
@@ -27,6 +27,12 @@ RigDoc\lang.txt containing en or zh.
   plus a "Programs" section: a program map (browsers / dev tools / communication... and each program,
   by CPU or memory), rankings, which programs use the CPU at which hours, who was running during
   overheating / throttling / low memory, and memory use over time of the biggest users (to spot leaks).
+  "Devices" connects your own PCs (optional, off by default). Click "Create a group" on one PC to get a
+  code (e.g. k7mq-x4pd-9rtw-h2fn) and enter it in the "Devices" tab of another PC: they can then see each
+  other's history and compare temperatures, minutes throttled, memory and top programs side by side.
+  When joining you can choose "Also let the group see this PC" (ticked by default); untick it to only view.
+  Data is uploaded once a day at report time and downloaded when you open the page: not live, very
+  little network use. You can leave the group at any time.
 - Background logging: one record per minute in <your user folder>\RigDoc\logs
 - Notifications with fixes: CPU / GPU / SSD overheating, CPU throttling, low memory
   (the same problem is reported at most once every 3 hours)
@@ -75,8 +81,16 @@ judges CPU overheating by the distance to the throttling point (TjMax), and the 
   (-RemoveDriver also removes the PawnIO driver; leave it out if other software such as FanControl uses it)
 
 [Privacy]
-- All records stay on this PC in <your user folder>\RigDoc\logs; nothing is uploaded.
-- The only network access is reading the version file (VERSION) on GitHub once a day; no data
+- Nothing is uploaded by default: all records stay on this PC in <your user folder>\RigDoc\logs.
+- Only after you create or join a group in the "Devices" tab is this PC's last 30 days of records (the same
+  data as the History tab) uploaded, once a day. It is encrypted with the code first (AES-256 + HMAC
+  signature) and stored on a relay (a small service the author runs on Cloudflare) for the group's PCs to
+  download. The relay does not have the code, so it can neither read nor alter the data; the code is kept
+  only on your PCs (encrypted with your Windows account). The code is the key: only give it to your own PCs.
+  Leaving the group or uninstalling deletes this PC's data from the relay; it is also deleted after 90 days
+  without updates. To use your own relay, put sync-url.txt with its address in the RigDoc folder
+  (source code: cloud\rigdoc-sync on GitHub).
+- Apart from the device group, the only network access is reading the version file (VERSION) on GitHub once a day; no data
   about your PC is sent. To turn it off, open RigDoc\alert-check.ps1 in Notepad and change
   $UPDATE_CHECK = $true to $false. (Adding the precise module downloads its files from GitHub once; nothing is uploaded.)
 - The page opened by the desktop shortcut is served by a small local server that only listens on
@@ -88,6 +102,7 @@ judges CPU overheating by the distance to the throttling point (TjMax), and the 
 
 [Uninstall]
 Double-click "Uninstall.bat" -> click "Yes". Records are kept; delete the RigDoc folder if you do not need them.
+If you are in a device group, it leaves the group and deletes this PC's data from the relay.
 If the precise module is installed, you are asked whether to remove the PawnIO driver too.
 
 [Using it with Claude Code]

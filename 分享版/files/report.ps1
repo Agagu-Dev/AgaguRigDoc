@@ -1,9 +1,10 @@
-﻿# 機醫 RigDoc 網頁：把最近 30 天的記錄做成一個本機網頁（logs\report.html），分「現在」「歷史」兩個分頁。
-# 平常由 web.ps1（桌面捷徑）呼叫並經本機伺服器提供，「現在」分頁才有即時資料；直接打開這個檔只有「歷史」。
-# 網頁不連外網、不載入任何外部檔案，資料只在這台電腦上。不需要系統管理員。
+﻿# 機醫 RigDoc 網頁：把最近 30 天的記錄做成一個本機網頁（logs\report.html），分「現在」「歷史」「設備」三個分頁。
+# 平常由 web.ps1（桌面捷徑）呼叫並經本機伺服器提供，「現在」「設備」分頁才有資料；直接打開這個檔只有「歷史」。
+# 網頁本身不連外網、不載入任何外部檔案；多台設備的上傳下載由 web.ps1／sync.ps1 處理。不需要系統管理員。
 #   -Days   ：要放幾天的資料（預設 30）
 #   -NoOpen ：只產生檔案，不打開瀏覽器
-param([int]$Days = 30, [switch]$NoOpen)
+#   -DataOnly：只寫資料（logs\share-data.json，給 sync.ps1 加密上傳給群組裡的其他設備），不產生網頁
+param([int]$Days = 30, [switch]$NoOpen, [switch]$DataOnly)
 $ErrorActionPreference = 'SilentlyContinue'
 . (Join-Path $PSScriptRoot 'lang.ps1')
 $logDir = Join-Path $PSScriptRoot 'logs'
@@ -64,8 +65,16 @@ $meta = [ordered]@{
     ramLow  = if ($thr.RAM_LOW) { $thr.RAM_LOW } else { 500 }
     throttlePerf = if ($thr.THROTTLE_PERF) { $thr.THROTTLE_PERF } else { 50 }
     totalRamMB = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1MB)
+    # 比較設備時顯示的硬體
+    cpuName = "$((Get-CimInstance Win32_Processor | Select-Object -First 1).Name)".Trim() -replace '\s+', ' '
+    gpuNames = @(Get-CimInstance Win32_VideoController | ForEach-Object { "$($_.Name)".Trim() } | Where-Object { $_ })
 }
 $json = '{"meta":' + (($meta | ConvertTo-Json -Compress) -replace '</', '<\/') + ',"d":' + $dataJson + ',"apps":' + $appsJson + '}'
+if ($DataOnly) {
+    $f = Join-Path $logDir 'share-data.json'
+    [IO.File]::WriteAllText($f, $json, (New-Object Text.UTF8Encoding $false))
+    $f; return
+}
 
 $html = @'
 <!doctype html>
@@ -175,6 +184,28 @@ h2.sec { font-size:17px; margin:26px 0 10px; }
 .rank.r4 { grid-template-columns:minmax(80px,30%) 1fr auto auto; }
 .rank .v.hi { color:var(--warn); font-weight:600; }
 .stopped { background:var(--card); border:1px solid var(--bad); border-radius:12px; padding:10px 14px; margin-bottom:14px; }
+/* 「設備」分頁與歷史分頁的設備切換 */
+.devpick { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:12px; font-size:13px; color:var(--muted); }
+.devpick .seg { margin-bottom:0; }
+.peerinfo { color:var(--muted); font-size:12px; margin:-8px 0 12px; }
+.form { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:8px 12px; align-items:center; font-size:14px; margin:8px 0 6px; max-width:520px; }
+.form label { color:var(--muted); font-size:13px; }
+.form input[type=text] { font:inherit; padding:6px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--fg); min-width:0; }
+.form .chk { grid-column:2; display:flex; gap:6px; align-items:center; color:var(--fg); font-size:13px; }
+.btn { border:1px solid var(--line); background:var(--card); color:var(--fg); border-radius:8px; padding:6px 14px; font:inherit; font-size:14px; cursor:pointer; }
+.btn.pri { background:var(--fg); color:var(--bg); border-color:var(--fg); }
+.btn.danger { color:var(--bad); }
+.btn:disabled { opacity:.5; cursor:wait; }
+.btns { display:flex; gap:8px; flex-wrap:wrap; margin:8px 0 4px; }
+.code { font:600 24px/1.3 Consolas, "Cascadia Mono", monospace; letter-spacing:2px; background:var(--bg); border:1px dashed var(--line); border-radius:10px; padding:8px 14px; display:inline-block; user-select:all; }
+.msg { font-size:13px; margin-top:6px; min-height:20px; } .msg.err { color:var(--bad); } .msg.ok { color:var(--ok); }
+.cmp { border-collapse:collapse; width:100%; font-size:13px; }
+.cmp th, .cmp td { padding:6px 10px; border-bottom:1px solid var(--grid); text-align:left; vertical-align:top; }
+.cmp th { font-weight:600; } .cmp td.k { color:var(--muted); white-space:nowrap; }
+.cmp td.n { font-variant-numeric:tabular-nums; }
+.cmp td.worst { color:var(--warn); font-weight:600; }
+.cmp i.dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; }
+.tblwrap { overflow-x:auto; }
 </style>
 </head>
 <body>
@@ -184,21 +215,23 @@ h2.sec { font-size:17px; margin:26px 0 10px; }
   <div class="tabs" id="tabs" role="tablist"></div>
   <section id="pg-now" hidden></section>
   <section id="pg-hist" hidden>
+    <div class="devpick" id="devpick" hidden></div>
     <div class="bar" id="ranges"></div>
     <div class="tiles" id="tiles"></div>
     <div id="charts"></div>
   </section>
+  <section id="pg-dev" hidden></section>
   <footer id="foot"></footer>
 </main>
 <script>
 const RAW = __DATA__;
-const M = RAW.meta, D = RAW.d;
+let M = RAW.meta, D = RAW.d;   // 歷史分頁可以切到群組裡別台的資料（useDevice），所以用 let
 const zh = M.lang === 'zh';
 const T = (a, b) => zh ? a : b;
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 // 時間是「當地時間當成 UTC」的秒數，所以一律用 UTC 顯示，就是記錄當下的牆上時間
 const fmtTime = s => { const d = new Date(s * 1000); return d.toLocaleString(zh ? 'zh-TW' : 'en-US', { timeZone:'UTC', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false }); };
-const NOW = M.nowLocal;
+let NOW = M.nowLocal;
 const GAP = 20 * 60;  // 兩筆相隔超過 20 分鐘＝關機或睡眠，線要斷開
 
 // ===== 懸停卡（同 web-shared DetailTooltipCard 的用法）=====
@@ -258,8 +291,8 @@ document.getElementById('h1').textContent = T('機醫 RigDoc', 'RigDoc');
 document.getElementById('sub').textContent =
   (M.model ? M.model + ' · ' : '') + T('歷史資料產生於 ', 'History generated ') + M.generated + (LIVE ? T('（按 F5 更新）', ' (F5 to refresh)') : '') + ' · v' + M.version;
 document.getElementById('foot').textContent = T(
-  '這個網頁只在你的電腦上（本機 localhost），不連外網、不上傳任何資料。歷史資料來源：RigDoc\\logs\\temps-年-月.csv。圖上斷開處＝關機或睡眠。',
-  'This page stays on your PC (localhost): no internet access, nothing is uploaded. History source: RigDoc\\logs\\temps-YYYY-MM.csv. Gaps = powered off or asleep.');
+  '這個網頁只在你的電腦上（本機 localhost）。預設不上傳任何資料；只有在「設備」分頁加入群組並勾分享，才會上傳加密後的資料。歷史資料來源：RigDoc\\logs\\temps-年-月.csv。圖上斷開處＝關機或睡眠。',
+  'This page stays on your PC (localhost). Nothing is uploaded by default; only if you join a group in the Devices tab with sharing on is encrypted data uploaded. History source: RigDoc\\logs\\temps-YYYY-MM.csv. Gaps = powered off or asleep.');
 
 const ranges = [[1, T('24 小時', '24 h')], [7, T('7 天', '7 days')], [30, T('30 天', '30 days')]];
 let days = Math.min(7, M.days);
@@ -430,7 +463,7 @@ function render() {
 
 // ================= 應用程式 =================
 // 資料來源：優先用每小時所有程式統計（RAW.apps，1.0.3 起）；這段時間還沒有就退回每分鐘前三名（Top_CPU／Top_RAM），會低估排第四名以後的程式
-const A = RAW.apps;
+let A = RAW.apps;
 const CATS = [
   [T('瀏覽器', 'Browsers'), /^(chrome|msedge|firefox|brave|opera|opera_gx|vivaldi|arc|iexplore|whale)$/i],
   [T('開發工具', 'Dev tools'), /^(code|cursor|windsurf|devenv|node|pwsh|powershell|powershell_ise|windowsterminal|openconsole|git|git-remote-https|dotnet|java|javaw|python|pythonw|claude|codex|rider64|idea64|pycharm64|webstorm64|ssms|sqlservr|docker.*|com\.docker.*|vmmem.*|wsl.*|wslhost|msbuild|vbcscompiler|conhost|cmd|bash|tsc|esbuild|uv)$/i],
@@ -939,21 +972,280 @@ async function poll() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden && tab === 'now' && LIVE) poll(); });
 window.addEventListener('resize', () => { if (tab === 'now' && drawTemp) { drawTemp(); drawLoad(); } });
 
+// ================= 設備（多台互相看）=================
+// 資料：本機伺服器的 sync（狀態＋別台 id，見 sync.ps1）、peer/<id>（別台解密後的資料：{v,id,name,updated,data}，data 跟 RAW 同格式）。
+// 別台的資料是同群組的人上傳的：畫面一律用 textContent／canvas 畫字，不用 innerHTML 塞它的內容
+RAW._prep = true;   // 上面已經幫這台補過內顯的 CPU_C
+const LOCAL = { id: 'local', raw: RAW, name: '', updated: '' };
+let SYNC = null, PEERS = [], devId = 'local', cmpDays = 7;
+const pgDev = document.getElementById('pg-dev');
+const DEV_COLORS = [0, 1, 2, 3, 4, 7, 5];   // 類別色，跳過灰色（k6 留給「其他」）
+const devColor = i => css('--k' + DEV_COLORS[i % DEV_COLORS.length]);
+function prepRaw(raw) { if (!raw._prep) { if (raw.meta.gpuWarn === null) raw.d.CPU_C = raw.d.CPU_C.map((v, i) => v === null ? raw.d.GPU_C[i] : v); raw._prep = true; } }
+function allDevs() { LOCAL.name = (SYNC && SYNC.state.joined && SYNC.state.name) || T('這台', 'This PC'); return [LOCAL, ...PEERS]; }
+const curDev = () => allDevs().find(d => d.id === devId) || LOCAL;
+function useDevice(dev) { M = dev.raw.meta; D = dev.raw.d; A = dev.raw.apps; NOW = M.nowLocal; }
+// 暫時把全域資料換成某台的，跑完換回來（stat、throttled、appAgg 都讀全域）
+function withDevice(dev, fn) { const sv = [M, D, A, NOW]; useDevice(dev); try { return fn(); } finally { [M, D, A, NOW] = sv; } }
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+function mkCard(parent, title, note) { const c = el('div', 'card'); c.appendChild(el('h2', '', title)); if (note) c.appendChild(el('div', 'note', note)); parent.appendChild(c); return c; }
+const ageH = s => { const t = Date.parse(String(s).replace(' ', 'T')); return isNaN(t) ? null : (Date.now() - t) / 3600000; };
+
+async function loadSync(refresh) {
+  if (!LIVE) return;
+  try {
+    const r = await fetch('sync' + (refresh ? '?refresh=1' : ''), { cache: 'no-store' });
+    SYNC = await r.json();
+  } catch (e) { SYNC = null; if (tab === 'dev') renderDev(); return; }
+  const list = [];
+  for (const id of SYNC.peers || []) {
+    try {
+      const p = await (await fetch('peer/' + id, { cache: 'no-store' })).json();
+      const raw = p && p.data;
+      if (!raw || !raw.meta || !raw.d || !Array.isArray(raw.d.t) || !raw.apps) continue;   // 格式不對（太舊或壞掉）就略過那台
+      prepRaw(raw);
+      list.push({ id, raw, name: String(p.name || id.slice(0, 6)), updated: String(p.updated || '') });
+    } catch (e) { }
+  }
+  PEERS = list.sort((a, b) => a.name.localeCompare(b.name));
+  if (!PEERS.some(p => p.id === devId)) devId = 'local';
+  renderDevPick();
+  if (tab === 'dev') renderDev();
+}
+async function post(action, body) {
+  try { const r = await fetch('sync/' + action, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) }); return await r.json(); }
+  catch (e) { return { ok: false, error: T('本機伺服器沒回應：再點一次桌面捷徑', 'The local server did not respond: open the desktop shortcut again') }; }
+}
+// 按鈕：執行中停用、顯示訊息
+async function act(btn, msg, busyText, fn) {
+  btn.disabled = true; msg.className = 'msg'; msg.textContent = busyText;
+  try { const r = await fn(); if (r && r.ok === false) { msg.className = 'msg err'; msg.textContent = r.error || T('失敗', 'Failed'); return false; } msg.textContent = ''; return true; }
+  finally { btn.disabled = false; }
+}
+
+// 歷史分頁上方：看哪台
+function renderDevPick() {
+  const box = document.getElementById('devpick'); box.textContent = '';
+  box.hidden = !PEERS.length; if (!PEERS.length) return;
+  box.appendChild(el('span', '', T('看哪台：', 'Device:')));
+  const seg = el('div', 'seg');
+  allDevs().forEach(d => { const b = el('button', d.id === devId ? 'on' : '', d.name);
+    b.onclick = () => { devId = d.id; useDevice(d); renderDevPick(); render(); }; seg.appendChild(b); });
+  box.appendChild(seg);
+  const cur = curDev();
+  if (cur.id !== 'local') box.appendChild(el('span', '', (cur.raw.meta.model ? cur.raw.meta.model + ' · ' : '') + T('資料到 ', 'data up to ') + cur.updated + T('（每天上傳一次，不是即時）', ' (uploaded daily, not live)')));
+}
+
+const devDraws = [];   // 設備分頁上每張圖的重畫函式
+function renderDev() {
+  pgDev.textContent = ''; devDraws.length = 0;
+  if (!LIVE) { mkCard(pgDev, T('設備', 'Devices'), T('這是存下來的網頁檔。要連其他電腦，請點桌面的「機醫 RigDoc」捷徑。', 'This is a saved copy. To connect your other PCs, open the "RigDoc" desktop shortcut.')); return; }
+  if (!SYNC) { pgDev.appendChild(el('div', 'empty', T('讀取中…', 'Loading…'))); loadSync(); return; }
+  if (!SYNC.state.joined) renderPair(SYNC.state); else { renderMine(SYNC.state); renderCompare(); }
+}
+
+// 還沒加入：建立群組／輸入配對碼
+function renderPair(st) {
+  mkCard(pgDev, T('跟你的其他電腦互相看', 'See your other PCs'),
+    T('在一台電腦建立群組，會得到一組配對碼；到另一台電腦的這個分頁輸入配對碼，兩邊就能互相看歷史記錄、比較狀況。每天報告時間上傳一次，打開這頁才下載，不是即時，幾乎不耗網路。',
+      'Create a group on one PC to get a code; enter the code on your other PC (in this same tab) and they can see each other\'s history and compare. Data is uploaded once a day at report time and downloaded when you open this page: not live, very little network use.'));
+  const cols = el('div', 'cols2'); pgDev.appendChild(cols);
+  const field = (form, label, input) => { const l = el('label', '', label); form.appendChild(l); form.appendChild(input); return input; };
+  const txt = (v, ph) => { const i = el('input'); i.type = 'text'; i.value = v || ''; if (ph) i.placeholder = ph; return i; };
+  // 建立
+  const a = mkCard(cols, T('建立群組（第一台）', 'Create a group (first PC)'), T('產生一組配對碼，拿到你的另一台電腦輸入。', 'Get a code to enter on your other PC.'));
+  const fa = el('div', 'form'); a.appendChild(fa);
+  const nameA = field(fa, T('這台叫什麼', 'Name this PC'), txt(st.defaultName));
+  const ba = el('button', 'btn pri', T('建立並產生配對碼', 'Create and get a code')), ma = el('div', 'msg');
+  a.appendChild(el('div', 'btns')).appendChild(ba); a.appendChild(ma);
+  ba.onclick = async () => { if (await act(ba, ma, T('整理這台 30 天的記錄並加密上傳中…（約 5～15 秒）', 'Packing, encrypting and uploading 30 days of records… (5–15 s)'), () => post('create', { name: nameA.value }))) loadSync(); };
+  // 加入
+  const b = mkCard(cols, T('我有配對碼（加入）', 'I have a code (join)'), T('輸入另一台電腦給你的配對碼。', 'Enter the code from your other PC.'));
+  const fb = el('div', 'form'); b.appendChild(fb);
+  const code = field(fb, T('配對碼', 'Code'), txt('', 'k7mq-x4pd-9rtw-h2fn'));
+  const nameB = field(fb, T('這台叫什麼', 'Name this PC'), txt(st.defaultName));
+  const ck = el('label', 'chk'); const share = el('input'); share.type = 'checkbox'; share.checked = true; ck.appendChild(share);
+  ck.append(T('也讓群組裡的電腦看到這台', 'Also let the group see this PC')); fb.appendChild(ck);
+  const bb = el('button', 'btn pri', T('加入', 'Join')), mb = el('div', 'msg');
+  b.appendChild(el('div', 'btns')).appendChild(bb); b.appendChild(mb);
+  bb.onclick = async () => { if (await act(bb, mb, T('找群組、下載並解密…', 'Finding the group, downloading and decrypting…'), () => post('join', { code: code.value, name: nameB.value, share: share.checked }))) loadSync(); };
+  pgDev.appendChild(el('div', 'src', T(
+    '隱私：沒建立或加入群組，就完全不會上傳。加入後，這台最近 30 天的記錄（溫度、效能、程式名稱與用量）會先用配對碼加密，再放到中繼（Cloudflare）給群組裡的電腦下載；中繼沒有配對碼，看不懂內容。配對碼等於鑰匙，只給你自己的電腦。',
+    'Privacy: nothing is uploaded unless you create or join a group. After that, this PC\'s last 30 days of records (temperatures, performance, program names and usage) are encrypted with the code and stored on a relay (Cloudflare) for the group\'s PCs to download; the relay does not have the code and cannot read them. The code is the key: only give it to your own PCs.')));
+}
+
+// 已加入：配對碼、名稱、分享開關、狀態
+function renderMine(st) {
+  const c = mkCard(pgDev, T('這台：', 'This PC: ') + st.name);
+  const row = el('div', 'btns'); c.appendChild(row);
+  row.appendChild(el('span', 'code', st.code));
+  const cp = el('button', 'btn', T('複製', 'Copy')); row.appendChild(cp);
+  const mc = el('div', 'msg'); c.appendChild(mc);
+  cp.onclick = async () => { try { await navigator.clipboard.writeText(st.code); mc.className = 'msg ok'; mc.textContent = T('已複製', 'Copied'); } catch (e) { mc.className = 'msg err'; mc.textContent = T('複製失敗，請手動選取', 'Copy failed: select it by hand'); } };
+  c.appendChild(el('div', 'note', T('到另一台電腦打開機醫 →「設備」分頁 →「我有配對碼」輸入這組，就會加入同一個群組。配對碼等於鑰匙，只給你自己的電腦。',
+                                   'On your other PC open RigDoc → "Devices" tab → "I have a code" and enter it to join. The code is the key: only give it to your own PCs.')));
+  const f = el('div', 'form'); c.appendChild(f);
+  f.appendChild(el('label', '', T('這台的名字', 'Name')));
+  const nm = el('div'); nm.style.display = 'flex'; nm.style.gap = '8px'; f.appendChild(nm);
+  const name = el('input'); name.type = 'text'; name.value = st.name; name.style.flex = '1'; nm.appendChild(name);
+  const rn = el('button', 'btn', T('改名', 'Rename')); nm.appendChild(rn);
+  const ck = el('label', 'chk'); const share = el('input'); share.type = 'checkbox'; share.checked = st.share; ck.appendChild(share);
+  ck.append(T('分享這台給群組（取消會刪掉雲端上這台的資料，但你仍看得到別台）', 'Share this PC with the group (unticking deletes its data from the relay; you can still see the others)')); f.appendChild(ck);
+  const info = el('div', 'note');
+  const fmtS = s => s ? String(s).replace('T', ' ').slice(0, 16) : T('還沒有', 'never');
+  info.textContent = (st.share ? T('上次上傳 ', 'Last upload ') + fmtS(st.lastUpload) + T('（每天報告時間自動上傳）', ' (automatic at report time)') : T('這台不分享', 'Not sharing this PC')) + ' · ' + T('上次下載 ', 'Last download ') + fmtS(st.lastPull);
+  c.appendChild(info);
+  if (st.lastError) { const e = el('div', 'msg err', T('上次同步有問題：', 'Last sync problem: ') + st.lastError); c.appendChild(e); }
+  const bs = el('div', 'btns'); c.appendChild(bs);
+  const up = el('button', 'btn', T('立即更新', 'Sync now')), lv = el('button', 'btn danger', T('離開群組', 'Leave group')); bs.appendChild(up); bs.appendChild(lv);
+  const m = el('div', 'msg'); c.appendChild(m);
+  rn.onclick = async () => { if (await act(rn, m, T('改名並重新上傳…', 'Renaming and re-uploading…'), () => post('options', { name: name.value }))) loadSync(); };
+  share.onchange = async () => { if (await act(share, m, share.checked ? T('上傳中…', 'Uploading…') : T('刪除雲端上這台的資料…', 'Deleting this PC\'s data from the relay…'), () => post('options', { share: share.checked }))) loadSync(); };
+  up.onclick = async () => { if (await act(up, m, T('上傳並下載中…', 'Uploading and downloading…'), () => post('update'))) loadSync(); };
+  lv.onclick = async () => {
+    if (!confirm(T('離開群組？會刪掉雲端上這台的資料和這台存的別台資料。之後要再加入，輸入配對碼就好。', 'Leave the group? This deletes this PC\'s data from the relay and the other PCs\' data stored here. You can rejoin with the code later.'))) return;
+    if (await act(lv, m, T('離開中…', 'Leaving…'), () => post('leave'))) { devId = 'local'; loadSync(); }
+  };
+}
+
+// 一台在這段期間的統計（用歷史分頁同樣的算法）
+function devStats(dev, days) {
+  return withDevice(dev, () => {
+    const end = Math.max(D.t.length ? D.t[D.t.length - 1] : 0, NOW), start = end - days * 86400;
+    let i0 = D.t.findIndex(t => t >= start); if (i0 < 0) i0 = D.t.length; const i1 = D.t.length;
+    const vals = col => { const v = []; if (!D[col]) return v; for (let i = i0; i < i1; i++) if (D[col][i] !== null) v.push(D[col][i]); return v.sort((a, b) => a - b); };
+    const med = v => v.length ? v[Math.floor(v.length / 2)] : null, mx = v => v.length ? v[v.length - 1] : null, mn = v => v.length ? v[0] : null;
+    let thr = 0; for (let i = i0; i < i1; i++) if (throttled(i)) thr++;
+    const cpu = vals('CPU_C'), load = vals('CPU_Load');
+    const ag = appAgg({ i0, i1, start, end });
+    return { on: i1 - i0, cpuMed: med(cpu), cpuMax: mx(cpu), coreMax: mx(vals('CPU_Core')), gpuMax: M.gpuWarn === null ? null : mx(vals('GPU_C')), ssdMax: mx(vals('SSD_C')),
+      thr, thrPct: i1 > i0 ? thr * 100 / (i1 - i0) : null, loadAvg: load.length ? load.reduce((a, b) => a + b, 0) / load.length : null, freeMin: mn(vals('FreeRAM_MB')),
+      topC: ag.list.slice().sort((a, b) => b.cpu - a.cpu).filter(o => o.cpu >= 0.1).slice(0, 3).map(o => o.name + '　' + o.cpu.toFixed(1) + '%'),
+      topR: ag.list.slice().sort((a, b) => b.ram - a.ram).filter(o => o.ram > 0).slice(0, 3).map(o => o.name + '　' + fmtMB(o.ram)) };
+  });
+}
+
+function renderCompare() {
+  const devs = allDevs();
+  if (devs.length < 2) {
+    mkCard(pgDev, T('群組裡的電腦', 'PCs in the group'), T('還沒有其他電腦。在另一台輸入上面的配對碼，對方加入後按「立即更新」就會出現在這裡，也能在「歷史」分頁切換看那台。',
+                                                        'No other PCs yet. Enter the code above on another PC; once it has joined, click "Sync now" and it appears here, and in the History tab you can switch to it.'));
+    return;
+  }
+  const c = mkCard(pgDev, T('比較', 'Compare'), T('同一段時間各台的狀況。這是比「健康」（溫度、有沒有被限速、記憶體夠不夠），不是跑分；琥珀色＝這幾台裡最差。',
+                                                 'How each PC did over the same period. This compares health (temperatures, throttling, memory), not benchmark speed; amber = worst of the group.'));
+  const seg = el('div', 'seg');
+  [[7, T('7 天', '7 days')], [30, T('30 天', '30 days')]].forEach(([d, lab]) => { const b = el('button', cmpDays === d ? 'on' : '', lab);
+    b.onclick = () => { cmpDays = d; const sy = window.scrollY; renderDev(); window.scrollTo(0, sy); }; seg.appendChild(b); });
+  c.appendChild(seg);
+  const S = devs.map(d => devStats(d, cmpDays));
+  const deg = v => v === null ? '—' : Math.round(v) + '°C';
+  const anyCore = S.some(s => s.coreMax !== null);
+  // [標題, 文字, 數值（判斷最差用）, 'hi' 越高越差／'lo' 越低越差]
+  const rows = [
+    [T('最後更新', 'Last update'), (d, s) => d.id === 'local' ? T('現在', 'now') : d.updated + (ageH(d.updated) > 48 ? T('（超過 2 天沒更新，那台可能沒開機）', ' (over 2 days old: that PC may be off)') : ''), (d) => d.id === 'local' ? 0 : ageH(d.updated), 'stale'],
+    [T('機型', 'Model'), d => d.raw.meta.model || '—'],
+    ['CPU', d => d.raw.meta.cpuName || '—'],
+    [T('記憶體', 'Memory'), d => d.raw.meta.totalRamMB ? Math.round(d.raw.meta.totalRamMB / 1024) + ' GB' : '—'],
+    [T('顯卡', 'GPU'), d => (d.raw.meta.gpuNames || []).join('\n') || '—'],
+    [T('開機時數', 'Powered on'), (d, s) => (s.on / 60).toFixed(1) + T(' 小時', ' h')],
+    [T('CPU 溫度（平常）', 'CPU temp (typical)'), (d, s) => deg(s.cpuMed), (d, s) => s.cpuMed, 'hi'],
+    [T('CPU 最高溫', 'CPU max temp'), (d, s) => deg(s.cpuMax), (d, s) => s.cpuMax, 'hi'],
+    ...(anyCore ? [[T('CPU 核心最高（精準）', 'CPU core max (precise)'), (d, s) => s.coreMax === null ? T('沒裝精準模組', 'no precise module') : deg(s.coreMax), (d, s) => s.coreMax, 'hi']] : []),
+    [T('顯卡最高溫', 'GPU max temp'), (d, s) => d.raw.meta.gpuWarn === null ? T('內顯（看 CPU 溫度）', 'integrated (see CPU)') : deg(s.gpuMax), (d, s) => s.gpuMax, 'hi'],
+    [T('SSD 最高溫', 'SSD max temp'), (d, s) => deg(s.ssdMax), (d, s) => s.ssdMax, 'hi'],
+    [T('被限速', 'Throttled'), (d, s) => s.thr + T(' 分鐘', ' min') + (s.thrPct === null ? '' : '（' + s.thrPct.toFixed(1) + '%）'), (d, s) => s.thrPct, 'hi'],
+    [T('CPU 平均負載', 'Avg CPU load'), (d, s) => s.loadAvg === null ? '—' : s.loadAvg.toFixed(1) + '%'],
+    [T('可用記憶體最低', 'Lowest free memory'), (d, s) => s.freeMin === null ? '—' : fmtMB(s.freeMin), (d, s) => s.freeMin, 'lo'],
+    [T('最吃 CPU', 'Top CPU'), (d, s) => s.topC.join('\n') || '—'],
+    [T('最吃記憶體', 'Top memory'), (d, s) => s.topR.join('\n') || '—'],
+  ];
+  const wrap = el('div', 'tblwrap'); c.appendChild(wrap);
+  const tb = el('table', 'cmp'); wrap.appendChild(tb);
+  const hr = el('tr'); hr.appendChild(el('th', '', '')); tb.appendChild(hr);
+  devs.forEach((d, i) => { const th = el('th'); const dot = el('i', 'dot'); dot.style.background = devColor(i); th.appendChild(dot); th.append(d.name); hr.appendChild(th); });
+  rows.forEach(([k, txt, num, dir]) => {
+    const tr = el('tr'); tr.appendChild(el('td', 'k', k));
+    const nums = num ? devs.map((d, i) => num(d, S[i])) : [];
+    const ok = nums.filter(v => v !== null && v !== undefined);
+    let worst = null;
+    if (dir === 'stale') worst = nums.findIndex(v => v !== null && v > 48);   // 太久沒更新的標出來
+    else if (dir && ok.length >= 2 && Math.max(...ok) !== Math.min(...ok)) worst = nums.indexOf(dir === 'hi' ? Math.max(...ok) : Math.min(...ok));
+    devs.forEach((d, i) => { const td = el('td', 'n' + (i === worst && worst >= 0 ? ' worst' : ''), txt(d, S[i])); td.style.whiteSpace = 'pre-line'; tr.appendChild(td);
+      if (i === worst && worst >= 0) tipCard(td, { content: dir === 'stale' ? T('這台超過 2 天沒上傳，數字是舊的。', 'This PC has not uploaded for over 2 days; the numbers are old.') : T('這幾台裡最差。', 'Worst of the group.') }); });
+    tb.appendChild(tr);
+  });
+  // 每天的走勢
+  dayChart(pgDev, T('每天 CPU 最高溫', 'Daily CPU max temperature'), T('每台每天的 CPU 最高溫（主機板溫度區）。沒點的那天＝那台沒開機。', 'Each PC\'s highest CPU temperature per day (firmware thermal zone). No dot = that PC was off.'),
+    devs, () => i => D.CPU_C[i], 'max', '°C', 20, 110);
+  dayChart(pgDev, T('每天被限速幾分鐘', 'Minutes throttled per day'), T('插電、在忙卻跑不快，或主機板因溫度降頻的分鐘數。', 'Minutes on AC power that were busy but slow, or slowed by the firmware because of heat.'),
+    devs, () => i => throttled(i) ? 1 : 0, 'sum', T(' 分', ' min'), 0, null);
+}
+
+// 多台的每日折線：x＝日期，一台一條線，懸停看每台那天的值
+function dayChart(parent, title, note, devs, pickFn, agg, unit, yMin, yMax) {
+  const today = Math.floor(LOCAL.raw.meta.nowLocal / 86400), first = today - cmpDays + 1;
+  const series = devs.map((dev, i) => withDevice(dev, () => {
+    const pick = pickFn(), m = new Map();
+    for (let j = 0; j < D.t.length; j++) { const k = Math.floor(D.t[j] / 86400); if (k < first || k > today) continue;
+      const v = pick(j); if (v === null || v === undefined) continue; const o = m.get(k); m.set(k, o === undefined ? v : agg === 'max' ? Math.max(o, v) : o + v); }
+    return { name: dev.name, color: devColor(i), m };
+  }));
+  let top = yMax; if (top === null) { top = 30; series.forEach(s => s.m.forEach(v => { if (v > top) top = v; })); top = Math.ceil(top / 30) * 30; }
+  const c = mkCard(parent, title, note);
+  const lg = el('div', 'legend'); c.appendChild(lg);
+  series.forEach(s => { const sp = el('span'); const i = el('i'); i.style.background = s.color; sp.appendChild(i); sp.append(s.name); lg.appendChild(sp); });
+  const wrap = el('div', 'wrap'); const cv = el('canvas'); cv.style.height = '180px'; wrap.appendChild(cv); c.appendChild(wrap);
+  const pad = { l: 44, r: 10, t: 8, b: 22 }; let hx;
+  const dayLabel = k => { const d = new Date(k * 86400000); return (d.getUTCMonth() + 1) + '/' + d.getUTCDate(); };
+  function draw() {
+    const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight; if (!W) return;
+    cv.width = W * dpr; cv.height = H * dpr;
+    const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    const x = k => pad.l + (k - first + 0.5) / cmpDays * (W - pad.l - pad.r), y = v => pad.t + (1 - (v - yMin) / (top - yMin)) * (H - pad.t - pad.b);
+    g.font = '11px Segoe UI, sans-serif'; g.fillStyle = css('--muted'); g.strokeStyle = css('--grid'); g.lineWidth = 1;
+    for (let q = 0; q <= 4; q++) { const v = yMin + (top - yMin) * q / 4, yy = Math.round(y(v)) + .5; g.beginPath(); g.moveTo(pad.l, yy); g.lineTo(W - pad.r, yy); g.stroke(); g.textAlign = 'right'; g.fillText(Math.round(v), pad.l - 6, yy + 4); }
+    g.textAlign = 'center'; const step = Math.ceil(cmpDays / 7);
+    for (let k = today; k >= first; k -= step) g.fillText(dayLabel(k), x(k), H - 6);
+    series.forEach(s => { g.strokeStyle = s.color; g.fillStyle = s.color; g.lineWidth = 1.5; g.beginPath(); let on = false;
+      for (let k = first; k <= today; k++) { const v = s.m.get(k); if (v === undefined) { on = false; continue; }
+        const xx = x(k), yy = y(Math.min(top, Math.max(yMin, v))); on ? g.lineTo(xx, yy) : g.moveTo(xx, yy); on = true; }
+      g.stroke();
+      s.m.forEach((v, k) => { g.beginPath(); g.arc(x(k), y(Math.min(top, Math.max(yMin, v))), 3, 0, 7); g.fill(); }); });
+    if (hx !== undefined) { g.strokeStyle = css('--muted'); g.beginPath(); g.moveTo(hx + .5, pad.t); g.lineTo(hx + .5, H - pad.b); g.stroke(); }
+  }
+  draw(); devDraws.push(draw);
+  cv.addEventListener('mousemove', e => {
+    const W = cv.clientWidth, mx = e.clientX - cv.getBoundingClientRect().left;
+    if (mx < pad.l) { hx = undefined; tcHide(); draw(); return; }
+    const k = Math.min(today, Math.max(first, first + Math.floor((mx - pad.l) / (W - pad.l - pad.r) * cmpDays)));
+    hx = pad.l + (k - first + 0.5) / cmpDays * (W - pad.l - pad.r); draw();
+    tcAtCursor({ sections: [{ label: T('日期', 'Date'), values: [dayLabel(k)] }, ...series.map(s => ({ label: s.name, values: s.m.has(k) ? [Math.round(s.m.get(k)) + unit] : [], emptyText: T('沒開機', 'off') }))] }, e, cv, pad.t);
+  });
+  cv.addEventListener('mouseleave', () => { hx = undefined; tcHide(); draw(); });
+}
+
 // ================= 分頁 =================
 const tabsEl = document.getElementById('tabs');
-[['now', T('現在', 'Now')], ['hist', T('歷史', 'History')]].forEach(([k, lab]) => {
+[['now', T('現在', 'Now')], ['hist', T('歷史', 'History')], ['dev', T('設備', 'Devices')]].forEach(([k, lab]) => {
   const b = document.createElement('button'); b.textContent = lab; b.dataset.k = k; b.setAttribute('role', 'tab');
   b.onclick = () => setTab(k); tabsEl.appendChild(b); });
 function setTab(k) {
   tab = k; tcHide();
   [...tabsEl.children].forEach(b => { b.classList.toggle('on', b.dataset.k === k); b.setAttribute('aria-selected', b.dataset.k === k); });
-  pgNow.hidden = k !== 'now'; pgHist.hidden = k !== 'hist';
-  history.replaceState(null, '', k === 'hist' ? '#history' : '#now');
+  pgNow.hidden = k !== 'now'; pgHist.hidden = k !== 'hist'; pgDev.hidden = k !== 'dev';
+  history.replaceState(null, '', '#' + { now: 'now', hist: 'history', dev: 'devices' }[k]);
+  useDevice(k === 'hist' ? curDev() : LOCAL);   // 只有歷史分頁會看別台；現在／設備一律用這台
   if (k === 'hist') render();   // 藏起來時畫布寬度是 0，切過來才畫
+  else if (k === 'dev') renderDev();
   else { renderNow(); if (LIVE) poll(); }
 }
-// 從捷徑打開預設「現在」；直接開存下來的檔案預設「歷史」；網址帶 #history／#now 就照它
-setTab(location.hash === '#history' ? 'hist' : location.hash === '#now' ? 'now' : LIVE ? 'now' : 'hist');
+// 視窗大小變了只重畫設備分頁的圖（整頁重建會清掉正在輸入的欄位）
+window.addEventListener('resize', () => { if (tab === 'dev') devDraws.forEach(f => f()); });
+// 從捷徑打開預設「現在」；直接開存下來的檔案預設「歷史」；網址帶 #history／#now／#devices 就照它
+setTab({ '#history': 'hist', '#now': 'now', '#devices': 'dev' }[location.hash] || (LIVE ? 'now' : 'hist'));
+// 有加入群組才會連網下載別台（超過 10 分鐘沒下載才下載）；沒加入只讀本機狀態
+if (LIVE) loadSync();
 </script>
 </body>
 </html>

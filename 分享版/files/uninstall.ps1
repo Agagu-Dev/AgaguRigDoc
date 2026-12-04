@@ -15,6 +15,12 @@ if (-not $Elevated) {
     '機醫 RigDoc.lnk', '機醫 RigDoc 歷史圖表.lnk', 'RigDoc.lnk', 'RigDoc History.lnk' |
         ForEach-Object { Remove-Item (Join-Path $desktop $_) -ErrorAction SilentlyContinue }
     Remove-Item (Join-Path $env:USERPROFILE '.claude\skills\rigdoc') -Recurse -Force -ErrorAction SilentlyContinue   # Claude Code skill
+    # 有加入多台設備群組：離開，刪掉雲端（中繼）上這台的資料。配對碼用 DPAPI 存，只有安裝者本人的帳號解得開，所以放在這段（一般權限）做
+    if (Test-Path (Join-Path $PSScriptRoot 'logs\sync.json')) {
+        . (Join-Path $PSScriptRoot 'sync.ps1')
+        if (Exit-SyncGroup) { Write-Host (L '已離開設備群組，雲端上這台的資料已刪除。' 'Left the device group; this PC''s data was deleted from the relay.') }
+        else { Write-Host (L '離開設備群組失敗（可能沒網路），雲端上這台的資料 90 天沒更新會自動刪除。' 'Could not leave the device group (no network?); this PC''s data on the relay is deleted automatically after 90 days without updates.') -ForegroundColor Yellow }
+    }
     $left = Get-ScheduledTask -TaskName 'RigDoc-*' -ErrorAction SilentlyContinue
     if ($left) { Write-Host (L '還有排程沒移除：' 'Some tasks were not removed: ') ($left.TaskName -join ', ') -ForegroundColor Red }
     else { Write-Host (L '已移除所有排程與桌面捷徑。' 'Removed all scheduled tasks and desktop shortcuts.') -ForegroundColor Green }
