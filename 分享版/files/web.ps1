@@ -141,6 +141,29 @@ function Send($ctx, [int]$code, [string]$type, [byte[]]$body) {
 }
 $utf8 = New-Object Text.UTF8Encoding $false
 $okHosts = "localhost:$port", "127.0.0.1:$port"
+$okOrigins = "http://localhost:$port", "http://127.0.0.1:$port"
+
+# ===== 多台設備（「設備」分頁）：見 sync.ps1。網頁按按鈕才會連中繼，沒加入群組就完全不連網 =====
+. (Join-Path $PSScriptRoot 'sync.ps1')
+function Send-Json($ctx, $obj) { Send $ctx 200 'application/json; charset=utf-8' $utf8.GetBytes(($obj | ConvertTo-Json -Compress)) }
+function Invoke-SyncPost($ctx, [string]$action) {
+    # 只收同一個網頁送來的（Origin 一定要是本機這個埠），擋掉別的網站偷送表單
+    if ($okOrigins -notcontains $ctx.Request.Headers['Origin']) { Send $ctx 403 'text/plain' $utf8.GetBytes('forbidden'); return }
+    if ($ctx.Request.ContentLength64 -gt 10KB) { Send $ctx 413 'text/plain' $utf8.GetBytes('too large'); return }
+    $body = (New-Object IO.StreamReader $ctx.Request.InputStream, $utf8).ReadToEnd()
+    $in = try { $body | ConvertFrom-Json } catch { $null }
+    try {
+        $res = switch ($action) {
+            'create'  { @{ ok = $true; code = (New-SyncGroup $in.name) } }
+            'join'    { @{ ok = $true; devices = (Join-SyncGroup $in.code $in.name ([bool]$in.share)) } }
+            'options' { Set-SyncOptions $in.name $(if ($null -ne $in.share) { [bool]$in.share } else { $null }); @{ ok = $true } }
+            'update'  { Update-SyncNow; @{ ok = $true } }
+            'leave'   { @{ ok = $true; relayDeleted = (Exit-SyncGroup) } }
+            default   { @{ ok = $false; error = 'unknown action' } }
+        }
+        Send-Json $ctx $res
+    } catch { Send-Json $ctx @{ ok = $false; error = "$($_.Exception.Message)" } }
+}
 
 if (-not $NoOpen) { Start-Process $url }
 $url
@@ -154,17 +177,28 @@ try {
         $ctx = $task.Result
         $req = $ctx.Request
         $path = $req.Url.AbsolutePath
-        # 只回應帶對代碼、Host 是本機的 GET（擋掉 DNS rebinding 和其他網站）
-        if ($req.HttpMethod -ne 'GET' -or $okHosts -notcontains $req.Headers['Host'] -or -not $path.StartsWith("/$token")) {
+        # 只回應帶對代碼、Host 是本機的請求（擋掉 DNS rebinding 和其他網站）；POST 只有設備分頁的按鈕用
+        if ($req.HttpMethod -notin 'GET', 'POST' -or $okHosts -notcontains $req.Headers['Host'] -or -not $path.StartsWith("/$token")) {
             Send $ctx 404 'text/plain' $utf8.GetBytes('not found'); continue
         }
         $last = Get-Date
-        switch ($path.Substring($token.Length + 1)) {
-            ''      { $ctx.Response.Redirect($url); $ctx.Response.Close() }
-            '/'     { Send $ctx 200 'text/html; charset=utf-8' (Get-Page) }
-            '/live' { Send $ctx 200 'application/json; charset=utf-8' $utf8.GetBytes((Get-Live | ConvertTo-Json -Compress -Depth 4)) }
-            '/ping' { Send $ctx 200 'text/plain' $utf8.GetBytes('ok') }
-            default { Send $ctx 404 'text/plain' $utf8.GetBytes('not found') }
+        $sub = $path.Substring($token.Length + 1)
+        if ($req.HttpMethod -eq 'POST') {
+            if ($sub -match '^/sync/(\w+)$') { Invoke-SyncPost $ctx $Matches[1] } else { Send $ctx 404 'text/plain' $utf8.GetBytes('not found') }
+            continue
+        }
+        switch -regex ($sub) {
+            '^$'      { $ctx.Response.Redirect($url); $ctx.Response.Close(); break }
+            '^/$'     { Send $ctx 200 'text/html; charset=utf-8' (Get-Page); break }
+            '^/live$' { Send $ctx 200 'application/json; charset=utf-8' $utf8.GetBytes((Get-Live | ConvertTo-Json -Compress -Depth 4)); break }
+            '^/ping$' { Send $ctx 200 'text/plain' $utf8.GetBytes('ok'); break }
+            # 設備：狀態＋別台清單（超過 10 分鐘沒下載才連中繼；?refresh=1 強制）
+            '^/sync$' { Update-SyncPeers $(if ($req.QueryString['refresh']) { 0 } else { 10 }); Send $ctx 200 'application/json; charset=utf-8' $utf8.GetBytes((Get-SyncStateJson)); break }
+            '^/peer/([0-9a-f]{32})$' {
+                $b = Get-PeerBytes $Matches[1]
+                if ($b) { Send $ctx 200 'application/json; charset=utf-8' $b } else { Send $ctx 404 'text/plain' $utf8.GetBytes('not found') }
+                break }
+            default   { Send $ctx 404 'text/plain' $utf8.GetBytes('not found') }
         }
     }
 } finally {

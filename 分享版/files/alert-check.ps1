@@ -435,9 +435,14 @@ if ($Mode -eq 'Check') {
             $due = @(for ($i = 1; $i -lt $slots.Count; $i++) { if ($slots[$i] -gt $done) { $i } })
             foreach ($i in $due) { Write-Report $slots[$i - 1] $slots[$i] ($i -eq $due[-1]) }
             $st['last_report'] = $slots[-1].ToString('s')
+            $reported = $true
         }
     }
     if ($st['last_maint'] -ne (Get-Date).ToString('yyyy-MM-dd')) { Invoke-Maintenance }
+    # 多台設備：有加入群組才上傳（見 sync.ps1）。寫完報告就傳；報告時間設成 off 的話超過 20 小時沒傳也補傳
+    if (Test-Path (Join-Path $logDir 'sync.json')) {
+        try { . (Join-Path $root 'sync.ps1'); Invoke-SyncAuto -Force:([bool]$reported) } catch { }
+    }
 }
 
 if ($Mode -eq 'Daily') {

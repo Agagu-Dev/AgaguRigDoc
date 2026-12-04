@@ -305,6 +305,87 @@ try {
         Check '沒人連線 8 秒 → 伺服器自己結束、清掉 web.json' ($exited -and -not (Test-Path $wj)) "exited=$exited"
     }
     if (-not $wp.HasExited) { $wp.Kill() }
+
+    Write-Host '== 多台設備（sync.ps1，用假中繼）=='
+    $relayFile = Join-Path $tmp 'relay-url.txt'
+    $relay = Start-Process powershell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\fake-relay.ps1`" -PortFile `"$relayFile`"" -PassThru -WindowStyle Hidden
+    for ($i = 0; $i -lt 30 -and -not (Test-Path $relayFile); $i++) { Start-Sleep -Milliseconds 300 }
+    $relayUrl = (Get-Content $relayFile -Raw).Trim()
+    try {
+        # 兩台設備：A＝目前的測試資料夾，B＝另外複製一份（各自的 logs、各自的 sync.json）
+        $devA = $tmp; $devB = Join-Path $tmp 'devB'
+        New-Item -ItemType Directory (Join-Path $devB 'logs') -Force | Out-Null
+        Get-ChildItem $tmp -File | Where-Object { $_.Extension -in '.ps1', '.txt' -or $_.Name -eq 'VERSION' } | Copy-Item -Destination $devB
+        foreach ($d in $devA, $devB) { Copy-Item (Join-Path $src 'sync.ps1') $d }
+        Get-ChildItem $logs -Filter '*-20*.csv' | Copy-Item -Destination (Join-Path $devB 'logs')
+        foreach ($d in $devA, $devB) { Save (Join-Path $d 'sync-url.txt') $relayUrl }
+        function SyncCall([string]$dir, [string]$cmd) { @(& powershell -NoProfile -ExecutionPolicy Bypass -Command ". '$dir\sync.ps1'; $cmd" 2>&1 | ForEach-Object { "$_" }) }
+        function RelayList([string]$gid) { @((Invoke-WebRequest "$relayUrl/v1/g/$gid" -UseBasicParsing).Content | ConvertFrom-Json | ForEach-Object { $_.devices }) }
+
+        $code = (SyncCall $devA "New-SyncGroup '公司筆電'") -join ''
+        Check '建立群組 → 配對碼 16 字（不含 0 o 1 l i）' ($code -match '^[2-9a-hj-km-np-z]{4}(-[2-9a-hj-km-np-z]{4}){3}$') $code
+        $sj = [IO.File]::ReadAllText((Join-Path $devA 'logs\sync.json'), [Text.Encoding]::UTF8)
+        Check '設定檔裡配對碼有加密（DPAPI），不是明文' (-not $sj.Contains($code) -and -not $sj.Contains(($code -replace '-', ''))) ''
+        $gid = (SyncCall $devA "(Get-SyncKeys '$code').Gid") -join ''
+        $l1 = @(RelayList $gid)   # 函式回傳一筆時會被拆成單一物件，呼叫端要再包 @()
+        Check '中繼上有 A 這台' ($l1.Count -eq 1) ($l1 | ConvertTo-Json -Compress)
+        $blob = (Invoke-WebRequest "$relayUrl/v1/g/$gid/$($l1[0].id)" -UseBasicParsing).Content
+        $blobText = [Text.Encoding]::UTF8.GetString([byte[]]$blob) + [Text.Encoding]::ASCII.GetString([byte[]]$blob)
+        Check '中繼上的資料看不出內容（沒有設備名稱、欄位名）' (-not $blobText.Contains('公司筆電') -and -not $blobText.Contains('CPU_C') -and -not $blobText.Contains('chrome')) ''
+
+        $bad = (SyncCall $devB "try { Join-SyncGroup '$(SyncCall $devB 'New-SyncCode')' 'X' `$true } catch { 'ERR:' + `$_.Exception.Message }") -join ''
+        Check '不存在的配對碼 → 說找不到群組' ($bad -match '^ERR:.*找不到') $bad
+        $bad = (SyncCall $devB "try { Join-SyncGroup 'abcd-efgh-ijkl-mnop' 'X' `$true } catch { 'ERR:' + `$_.Exception.Message }") -join ''
+        Check '配對碼有 i／l／o 等字 → 說格式不對' ($bad -match '^ERR:.*格式') $bad
+        Check '加入失敗不會留下設定' (-not (Test-Path (Join-Path $devB 'logs\sync.json'))) ''
+
+        $j = (SyncCall $devB "Join-SyncGroup '$($code.ToUpper() -replace '-', ' ')' 'TUF' `$true") -join ''
+        Check 'B 用配對碼加入（大寫、空白也可以）→ 看到 1 台' ($j -eq '1') $j
+        $pb = @(Get-ChildItem (Join-Path $devB 'logs\peers') -Filter '*.json')
+        $pbText = if ($pb) { [IO.File]::ReadAllText($pb[0].FullName, [Text.Encoding]::UTF8) } else { '' }
+        Check 'B 解密後拿到 A 的名稱與歷史資料' ($pbText -match '"name":"公司筆電"' -and $pbText -match '"data":\{"meta":' -and $pbText -match '"CPU_C"') ($pbText.Substring(0, [math]::Min(120, $pbText.Length)))
+        $sa = (SyncCall $devA 'Update-SyncPeers 0; Get-SyncStateJson') -join '' | ConvertFrom-Json
+        Check 'A 下載後看到 B（雙向）' ($sa.state.joined -and @($sa.peers).Count -eq 1) ($sa | ConvertTo-Json -Compress)
+        $bad = (SyncCall $devB "try { Join-SyncGroup '$(SyncCall $devB 'New-SyncCode')' 'X' `$true } catch { 'ERR:' + `$_.Exception.Message }") -join ''
+        Check '已在群組裡再加入別的 → 擋下' ($bad -match '^ERR:.*已經在') $bad
+        Check '擋下後原本下載的別台資料還在' (@(Get-ChildItem (Join-Path $devB 'logs\peers') -Filter '*.json').Count -eq 1) ''
+
+        # 本機網頁伺服器的設備端點
+        $wa = Start-Process powershell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$devA\web.ps1`" -NoOpen -IdleSeconds 30" -PassThru -WindowStyle Hidden
+        $wjA = Join-Path $devA 'logs\web.json'
+        for ($i = 0; $i -lt 30 -and -not (Test-Path $wjA); $i++) { Start-Sleep -Milliseconds 500 }
+        $wsA = Get-Content $wjA -Raw | ConvertFrom-Json
+        $baseA = "http://localhost:$($wsA.Port)/$($wsA.Token)/"
+        $r = Get-Code "${baseA}sync"; $sv = $r[1] | ConvertFrom-Json
+        Check '網頁 sync：已加入、1 台' ($r[0] -eq 200 -and $sv.state.joined -and @($sv.peers).Count -eq 1) $r[1]
+        $r = Get-Code "${baseA}peer/$(@($sv.peers)[0])"; Check '網頁 peer：拿到 B 的資料' ($r[0] -eq 200 -and $r[1] -match '"name":"TUF"') "$($r[0])"
+        function Post-Sync([string]$u, [string]$origin) {
+            $rq = [Net.WebRequest]::Create($u); $rq.Method = 'POST'; $rq.ContentType = 'application/json'; $rq.Timeout = 60000
+            if ($origin) { $rq.Headers['Origin'] = $origin }
+            $b = [Text.Encoding]::UTF8.GetBytes('{}'); $rq.ContentLength = $b.Length; $s = $rq.GetRequestStream(); $s.Write($b, 0, $b.Length); $s.Close()
+            try { $rs = $rq.GetResponse(); $t = (New-Object IO.StreamReader $rs.GetResponseStream()).ReadToEnd(); $rs.Close(); @(200, $t) }
+            catch [Net.WebException] { if ($_.Exception.Response) { @([int]$_.Exception.Response.StatusCode, '') } else { @(0, '') } }
+        }
+        $r = Post-Sync "${baseA}sync/update" 'http://evil.example'; Check '別的網站送來的按鈕動作 → 403' ($r[0] -eq 403) "$($r[0])"
+        $r = Post-Sync "${baseA}sync/update" "http://localhost:$($wsA.Port)"; Check '本機網頁按「立即更新」→ 成功' ($r[0] -eq 200 -and $r[1] -match '"ok":true') $r[1]
+        $wa.Kill()
+
+        $before = (RelayList $gid | Where-Object { $_.id -ne $l1[0].id }).updated
+        SyncCall $devB 'Invoke-SyncAuto' | Out-Null
+        $after = (RelayList $gid | Where-Object { $_.id -ne $l1[0].id }).updated
+        Check '剛上傳過 → 背景排程不重傳' ($before -eq $after) "$before / $after"
+        SyncCall $devB 'Invoke-SyncAuto -Force' | Out-Null
+        $after = (RelayList $gid | Where-Object { $_.id -ne $l1[0].id }).updated
+        Check '寫完報告（-Force）→ 重新上傳' ($before -ne $after) "$before / $after"
+        SyncCall $devB 'Set-SyncOptions $null $false' | Out-Null
+        Check 'B 取消分享 → 中繼上只剩 A' (@(RelayList $gid).Count -eq 1) ''
+        Check 'B 取消分享後仍看得到 A' (@(Get-ChildItem (Join-Path $devB 'logs\peers') -Filter '*.json').Count -eq 1) ''
+        $ex = (SyncCall $devA 'Exit-SyncGroup') -join ''
+        Check 'A 離開 → 中繼刪掉 A、本機設定清掉' ($ex -eq 'True' -and @(RelayList $gid).Count -eq 0 -and -not (Test-Path (Join-Path $devA 'logs\sync.json'))) $ex
+        SyncCall $devB 'Update-SyncPeers 0' | Out-Null
+        Check 'A 離開後，B 下載時把 A 的資料清掉' (@(Get-ChildItem (Join-Path $devB 'logs\peers') -Filter '*.json').Count -eq 0) ''
+    } catch { Check '多台設備測試沒有中途出錯' $false "$_" }   # 沒有這個 catch，出錯時整段會被默默跳過、還顯示全部通過
+    finally { if (-not $relay.HasExited) { $relay.Kill() } }
 } finally {
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }

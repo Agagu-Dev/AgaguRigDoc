@@ -89,5 +89,6 @@ https://github.com/Agagu-Dev/AgaguRigDoc → 下載 ZIP → 解壓縮 → 進「
 - 記錄只保留 6 個月（`alert-check.ps1` 的 `$KEEP_MONTHS`）
 
 - 即時狀態：桌面「機醫 RigDoc」（`%USERPROFILE%\RigDoc\web.ps1`）打開網頁的「現在」分頁，每 2 秒更新，有白話診斷、溫度和程式用量跟平常比；1.0.6 以前的即時小黑窗 `live-view.ps1` 已併入
+- 多台設備（1.1.0 起，可選）：網頁「設備」分頁建立／加入群組後，別台的資料解密存在 `logs\peers\<設備id>.json`（格式 `{v,id,name,updated,data}`，`data` 跟歷史分頁同格式：`meta`、`d` 每分鐘欄位、`apps` 每小時統計）。使用者問「另一台電腦怎樣」「兩台比較」時可以讀這些檔；資料每天才更新一次，回答時說明「資料到 updated」
 - 測試通知：`%USERPROFILE%\RigDoc\alert-check.ps1 -Test`
 - 解除安裝：`%USERPROFILE%\RigDoc` 底下的 `uninstall.ps1`，或安裝包裡的「解除安裝.bat」

@@ -89,7 +89,7 @@ if (-not $Elevated) {
     Write-Host ''
     $ver = "$(Get-Content (Join-Path $dest 'VERSION') -TotalCount 1 -Encoding UTF8)".Trim()
     Write-Host (L "安裝完成！（版本 $ver）" "Setup complete! (version $ver)") -ForegroundColor Green
-    Write-Host (L "・桌面多了「$($lnkName -replace '\.lnk$')」，點兩下用瀏覽器打開：「現在」分頁看即時狀態，「歷史」分頁看最近 30 天的圖表" "- Desktop shortcut ""$($lnkName -replace '\.lnk$')"": double-click to open it in your browser: ""Now"" for live status, ""History"" for 30-day charts")
+    Write-Host (L "・桌面多了「$($lnkName -replace '\.lnk$')」，點兩下用瀏覽器打開：「現在」看即時狀態，「歷史」看最近 30 天的圖表，「設備」連你的其他電腦（可選）" "- Desktop shortcut ""$($lnkName -replace '\.lnk$')"": double-click to open it in your browser: ""Now"" for live status, ""History"" for 30-day charts, ""Devices"" to connect your other PCs (optional)")
     Write-Host (L '・背景每分鐘記錄一次；過熱、CPU 被限速、記憶體不足會跳通知' '- Records every minute in the background; notifies you about overheating, CPU throttling and low memory')
     Write-Host (L "・記錄檔在 $dest\logs" "- Records are in $dest\logs")
     Write-Host (L "・報告時間（預設每天 22:00，可改成一天兩次）在 $dest\settings.txt，用記事本改" "- Report times (default daily at 22:00, can be twice a day) are in $dest\settings.txt; edit with Notepad")
