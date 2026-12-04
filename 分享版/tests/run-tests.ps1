@@ -12,7 +12,7 @@ function Save([string]$path, [string]$text) { [IO.File]::WriteAllText($path, $te
 
 # 測試用 alert-check：通知改成印出 TOAST:，連網查版本改成固定回 9.9.9
 $ac = [IO.File]::ReadAllText((Join-Path $src 'alert-check.ps1'), [Text.Encoding]::UTF8)
-$ac = $ac -replace 'function Show-Toast\(\[string\]\$title, \[string\]\$body\) \{', 'function Show-Toast([string]$title, [string]$body) { "TOAST: $title"; return'
+$ac = $ac -replace 'function Show-Toast\(([^)]*)\) \{', 'function Show-Toast($1) { "TOAST: $title"; return'
 $ac = $ac -replace '(?m)^(\s*)\$latest = .*$', '$1$latest = ''9.9.9'''
 Save (Join-Path $tmp 'alert-check.ps1') $ac
 Copy-Item (Join-Path $src 'log-temps.ps1'), (Join-Path $src 'VERSION'), (Join-Path $src 'lang.ps1'), (Join-Path $src 'core-temp.ps1'), (Join-Path $src 'report.ps1'), (Join-Path $src 'gpu-state.ps1'), (Join-Path $src 'top-procs.ps1') $tmp
@@ -28,7 +28,11 @@ function Check([string]$name, [bool]$ok, [string]$got = '') {
 function Run([string]$mode) {
     @(& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $tmp 'alert-check.ps1') -Mode $mode 2>&1 | ForEach-Object { "$_" })
 }
-function Reset-State { Remove-Item (Join-Path $logs 'alert-state.json'), (Join-Path $logs 'alerts.log') -ErrorAction SilentlyContinue }
+# 狀態檔標記「今天已做過每日維護」，背景檢查才不會順便跑新版提醒（那個在每日報告的測試裡另外測）
+function Reset-State {
+    Remove-Item (Join-Path $logs 'alerts.log') -ErrorAction SilentlyContinue
+    Save (Join-Path $logs 'alert-state.json') ('{{"last_maint":"{0:yyyy-MM-dd}"}}' -f (Get-Date))
+}
 function Set-Profile([string]$json) {
     $p = Join-Path $logs 'machine-profile.json'
     if ($json) { Save $p $json } else { Remove-Item $p -ErrorAction SilentlyContinue }
@@ -36,10 +40,11 @@ function Set-Profile([string]$json) {
 function Get-Thr { [IO.File]::ReadAllText((Join-Path $logs 'thresholds.json'), [Text.Encoding]::UTF8) | ConvertFrom-Json }
 $hdr = 'Time,SSD_C,SSD_MaxC,CPU_Load,GPU_C,GPU_Load,GPU_W,AC,Battery,FreeRAM_MB,CPU_C,CPU_Perf,TZ_Limit,CPU_Core,CPU_TjDist,GPU_State,Top_CPU,Top_RAM'
 # 最近幾分鐘的假記錄：$row 是 Time 之後的欄位
-function Set-Rows([string]$row, [int]$count = 6) {
+# $gap：每幾分鐘一筆（睡眠待命時是 10）
+function Set-Rows([string]$row, [int]$count = 6, [int]$gap = 1) {
     Get-ChildItem $logs -Filter 'temps-*.csv' | Remove-Item
     $now = Get-Date
-    $lines = @($hdr) + (1..$count | ForEach-Object { '{0:yyyy-MM-dd HH:mm:ss},{1}' -f $now.AddMinutes(-$count - 1 + $_), $row })
+    $lines = @($hdr) + (1..$count | ForEach-Object { '{0:yyyy-MM-dd HH:mm:ss},{1}' -f $now.AddMinutes((-$count - 1 + $_) * $gap), $row })
     Save (Join-Path $logs ('temps-{0:yyyy-MM}.csv' -f $now)) (($lines -join "`r`n") + "`r`n")
 }
 $intel  = '{"Model":"Test iGPU","Nvidia":false,"Gpu":"Arc","AcpiPassiveC":109,"AcpiCriticalC":110}'
@@ -94,6 +99,15 @@ try {
     $o = Run 'Check'; Check '限速只有 4 分鐘 → 不報' (-not ($o -match '限速')) ($o -join ' / ')
     Reset-State; Set-Rows '40,84,20,50,5,,1,100,400,50,150,100'
     $o = Run 'Check'; Check '記憶體剩 400 MB → 報記憶體' ($o -match 'TOAST: 記憶體快用完') ($o -join ' / ')
+    # 睡眠待命時每 10 分鐘一筆：15 分鐘的檢查範圍裡只有 1 筆，但它代表 10 分鐘
+    Reset-State; Set-Rows '40,84,5,101,0,,1,100,8000,101,150,100' 2 10
+    $o = Run 'Check'; Check '待命中每 10 分鐘一筆、過熱 → 照樣通知' ($o -match 'TOAST: CPU 過熱') ($o -join ' / ')
+    Reset-State; Set-Rows '40,84,5,101,0,,1,100,8000,101,150,100' 2
+    $o = Run 'Check'; Check '平常每分鐘一筆、只熱 2 分鐘 → 不報' (-not ($o -match '過熱')) ($o -join ' / ')
+    # 醒來後第一次檢查：看上次檢查以來（不只最近 15 分鐘）
+    Reset-State; Set-Rows '40,84,5,101,0,,1,100,8000,101,150,100' 6 10
+    Save (Join-Path $logs 'alert-state.json') ('{{"last_check":"{0:s}","last_maint":"{0:yyyy-MM-dd}"}}' -f (Get-Date).AddMinutes(-70))
+    $o = Run 'Check'; Check '醒來後補看睡眠那段 → 報過熱' ($o -match 'TOAST: CPU 過熱') ($o -join ' / ')
 
     Write-Host '== 誰在吃效能 =='
     $alerts = Join-Path $logs 'alerts.log'
@@ -162,18 +176,46 @@ try {
     $old = Join-Path $logs 'temps-2020-01.csv'; Save $old "$hdr`r`n"
     $keep = Join-Path $logs ('temps-{0:yyyy-MM}.csv' -f (Get-Date).AddMonths(-5)); Save $keep "$hdr`r`n"
     $oldApps = Join-Path $logs 'apps-2020-01.csv'; Save $oldApps "Hour,App`r`n"
-    Remove-Item (Join-Path $logs 'daily-report.txt') -ErrorAction SilentlyContinue
+    $repFile = Join-Path $logs 'daily-report.txt'
+    Remove-Item $repFile -ErrorAction SilentlyContinue
+    # 報告時間設成「這一分鐘」，假記錄（前 1～6 分鐘）就落在報告範圍裡
+    $slot = (Get-Date).Date.AddHours((Get-Date).Hour).AddMinutes((Get-Date).Minute)
+    $setFile = Join-Path $tmp 'settings.txt'
+    Check '第一次執行自動產生 settings.txt' ((Test-Path $setFile) -and ([IO.File]::ReadAllText($setFile, [Text.Encoding]::UTF8) -match 'ReportTimes = 22:00')) ''
+    Save $setFile ("ReportTimes = {0:HH:mm}`r`nReportNotify = issues`r`n" -f $slot)
     $o = Run 'Daily'
-    $rep = [IO.File]::ReadAllText((Join-Path $logs 'daily-report.txt'), [Text.Encoding]::UTF8)
-    Check '每日報告有寫入' ($rep -match '每日報告') $rep
-    Check '每日報告有限速分鐘數' ($rep -match '被限速') $rep
-    $expectDay = if ((Get-Date).Hour -lt 22) { (Get-Date).Date.AddDays(-1) } else { (Get-Date).Date }
-    Check '每日報告日期（22:00 前算前一天）' ($rep -match ('===== {0:yyyy-MM-dd} ' -f $expectDay)) $rep
+    $rep = [IO.File]::ReadAllText($repFile, [Text.Encoding]::UTF8)
+    Check '報告有寫入、標出統計時段' ($rep -match ('===== {0:yyyy-MM-dd HH:mm} ～ {1:yyyy-MM-dd HH:mm} 報告（24 小時）' -f $slot.AddDays(-1), $slot)) $rep
+    Check '報告有限速分鐘數' ($rep -match '被限速') $rep
+    Check '報告正常、ReportNotify=issues → 不跳報告通知' (-not ($o -match 'TOAST: 硬體報告')) ($o -join ' / ')
+
     Check '超過 6 個月的記錄被刪除' (-not (Test-Path $old))
     Check '5 個月前的記錄保留' (Test-Path $keep)
     Check '超過 6 個月的程式統計也刪除' (-not (Test-Path $oldApps))
     Check '有新版 → 通知' ($o -match 'TOAST: 機醫 RigDoc 有新版 9.9.9') ($o -join ' / ')
     $o = Run 'Daily'; Check '同一版只提醒一次' (-not ($o -match '有新版')) ($o -join ' / ')
+
+    Write-Host '== 報告時間設定（settings.txt）=='
+    $today = (Get-Date).ToString('yyyy-MM-dd')
+    function Set-ReportState($last) { Save (Join-Path $logs 'alert-state.json') ('{{"last_maint":"{0}"{1}}}' -f $today, $(if ($last) { ',"last_report":"{0:s}"' -f $last })) }
+    # 一天兩份：上一份是 12 小時前 → 背景檢查補寫這一份，統計 12 小時，ReportNotify=always 就算正常也通知
+    Save $setFile ("ReportTimes = {0:HH:mm}, {1:HH:mm}`r`nReportNotify = always`r`n" -f $slot, $slot.AddHours(12))
+    Remove-Item $repFile; Set-ReportState $slot.AddHours(-12)
+    $o = Run 'Check'; $rep = if (Test-Path $repFile) { [IO.File]::ReadAllText($repFile, [Text.Encoding]::UTF8) } else { '' }
+    Check '一天兩份 → 背景檢查到點寫報告、統計 12 小時' ($rep -match ('===== {0:yyyy-MM-dd HH:mm} ～ {1:yyyy-MM-dd HH:mm} 報告（12 小時）' -f $slot.AddHours(-12), $slot)) $rep
+    Check 'ReportNotify=always → 正常也通知' ($o -match 'TOAST: 硬體報告.*正常') ($o -join ' / ')
+    Remove-Item $repFile; $o = Run 'Check'
+    Check '同一份報告不重寫' (-not (Test-Path $repFile)) ''
+    # 剛升級（狀態檔沒有 last_report）：不補寫舊的，從下一個報告時間開始
+    Set-ReportState $null; $o = Run 'Check'
+    Check '剛升級 → 不立刻出報告' (-not (Test-Path $repFile)) ''
+    # off：完全不出報告
+    Save $setFile "ReportTimes = off`r`n"; Set-ReportState $slot.AddDays(-2); $o = Run 'Check'
+    Check 'ReportTimes=off → 不出報告' (-not (Test-Path $repFile)) ''
+    # 填錯 → 當 22:00
+    Save $setFile "ReportTimes = 25:99`r`n"; Remove-Item (Join-Path $logs 'alert-state.json'); $o = Run 'Check'
+    $sj = Get-Content (Join-Path $logs 'alert-state.json') -Raw | ConvertFrom-Json
+    Check '時間填錯 → 用 22:00' (([datetime]$sj.last_report).ToString('HH:mm') -eq '22:00') $sj.last_report
 
     Write-Host '== 記錄器 =='
     $cur = Join-Path $logs ('temps-{0:yyyy-MM}.csv' -f (Get-Date))

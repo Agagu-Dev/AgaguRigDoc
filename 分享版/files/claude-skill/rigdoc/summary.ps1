@@ -174,7 +174,7 @@ $daily = Join-Path $LogDir 'daily-report.txt'
 if (Test-Path $daily) {
     $d = Get-Content $daily -Encoding UTF8
     $i = ($d | Select-String '^===== ' | Select-Object -Last 1).LineNumber
-    if ($i) { ''; '-- 最近一份每日報告 --'; $d[($i - 1)..($d.Count - 1)] | Where-Object { $_.Trim() } }
+    if ($i) { ''; '-- 最近一份定時報告 --'; $d[($i - 1)..($d.Count - 1)] | Where-Object { $_.Trim() } }
 }
 
 if (-not $NoLive) {
