@@ -63,12 +63,16 @@ if ($n) {
         @{ C='CPU_Load';   L='CPU 負載';   U='%';  W=90;  Low=$false },
         @{ C='GPU_Load';   L='顯卡負載';   U='%';  W=95;  Low=$false },
         @{ C='GPU_W';      L='顯卡功耗';   U='W';  W=$null; Low=$false },
-        @{ C='FreeRAM_MB'; L='可用記憶體'; U='MB'; W=$rW; Low=$true }
+        @{ C='FreeRAM_MB'; L='可用記憶體'; U='MB'; W=$rW; Low=$true },
+        @{ C='CPU_Fan';    L='CPU 風扇';   U='RPM'; W=$null; Low=$false },
+        @{ C='GPU_Fan';    L='顯卡風扇';   U='RPM'; W=$null; Low=$false }
     )
     foreach ($s in $spec) {
         $v = Vals $s.C
         if (-not $v.Count) {
-            if ($s.C -eq 'CPU_Core') { 'CPU 核心  無資料（沒裝精準溫度模組；CPU 溫度是主機板溫度區）' } else { "{0,-6}  無資料" -f $s.L }
+            if ($s.C -eq 'CPU_Core') { 'CPU 核心  無資料（沒裝精準溫度模組；CPU 溫度是主機板溫度區）' }
+            elseif ($s.C -like '*_Fan') { "{0,-6}  無資料（只有 ASUS 筆電讀得到，1.1.1 之前沒記）" -f $s.L }
+            else { "{0,-6}  無資料" -f $s.L }
             continue
         }
         $m = $v | Measure-Object -Maximum -Minimum -Average
@@ -106,7 +110,16 @@ if ($n) {
     '-- 最熱／最吃緊的時刻 --'
     foreach ($c in 'CPU_C', 'GPU_C', 'SSD_C') {
         $top = $rows | Where-Object { (Num $_.$c) -ne $null } | Sort-Object { Num $_.$c } -Descending | Select-Object -First 3
-        if ($top) { "{0,-6} " -f $c + (($top | ForEach-Object { "$($_.Time.Substring(5,11)) $($_.$c)°C(CPU負載$($_.CPU_Load)% 顯卡$($_.GPU_Load)%)" }) -join '  ') }
+        if ($top) { "{0,-6} " -f $c + (($top | ForEach-Object { "$($_.Time.Substring(5,11)) $($_.$c)°C(CPU負載$($_.CPU_Load)% 顯卡$($_.GPU_Load)%" + $(if ("$($_.CPU_Fan)$($_.GPU_Fan)") { " 風扇$($_.CPU_Fan)/$($_.GPU_Fan)" }) + ")" }) -join '  ') }
+    }
+    # 風扇 vs 溫度：CPU 很燙時風扇轉多快。燙但轉速低＝風扇沒認真轉（模式／風扇曲線）；燙又轉很快＝散熱器本身不夠力（灰塵、散熱膏）
+    $fanRows = @($rows | Where-Object { (Num $_.CPU_Fan) -ne $null })
+    if ($fanRows.Count) {
+        $tc = if (@($fanRows | Where-Object { (Num $_.CPU_Core) -ne $null }).Count) { 'CPU_Core' } else { 'CPU_C' }
+        $hot = @($fanRows | Where-Object { (Num $_.$tc) -ge 85 })
+        $cool = @($fanRows | Where-Object { (Num $_.$tc) -ne $null -and (Num $_.$tc) -lt 70 })
+        $fa = { param($r) if ($r.Count) { '{0:N0} RPM（{1} 分鐘）' -f ($r | ForEach-Object { Num $_.CPU_Fan } | Measure-Object -Average).Average, $r.Count } else { '-（沒有這種時段）' } }
+        "風扇 vs 溫度（$tc）：≥85°C 時 CPU 風扇平均 $(& $fa $hot)；<70°C 時平均 $(& $fa $cool)"
     }
     $low = $rows | Where-Object { (Num $_.FreeRAM_MB) -ne $null } | Sort-Object { Num $_.FreeRAM_MB } | Select-Object -First 3
     if ($low) { 'RAM 最少 ' + (($low | ForEach-Object { "$($_.Time.Substring(5,11)) 剩$($_.FreeRAM_MB)MB" + $(if ($_.Top_RAM) { "（$($_.Top_RAM -replace '\|', ' ' -replace ':(\d+)', ' ${1}MB')）" }) }) -join '  ') }

@@ -37,6 +37,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<這個 skill 的資料夾>
 | FreeRAM_MB | 可用記憶體 MB |
 | GPU_State | 這一筆顯卡有沒有查（1.0.1 起）：`on`＝NVIDIA 醒著有查、`sleep`＝獨顯休眠沒查、`battery`＝用電池沒查、`igpu`＝沒有 NVIDIA。為了不把休眠的獨顯叫醒（會耗電），sleep／battery 時 GPU 三欄刻意留空 |
 | Top_CPU / Top_RAM | 誰在吃效能（1.0.2 起）：那一分鐘最吃 CPU（佔整顆 CPU 的 %）、最吃記憶體（MB，工作集）的前三名，格式 `chrome:35\|Code:12`；同名程序合併。摘要「誰在吃效能」那段已整理好 |
+| CPU_Fan / GPU_Fan | 風扇轉速 RPM（1.1.1 起，只有 ASUS 筆電）：ASUS WMI 要管理員才讀得到，所以由 SYSTEM 背景記錄寫；一般權限的對話**讀不到即時轉速，看記錄最後一筆**。0＝停轉（靜音模式常見）。空白＝不是 ASUS 或舊版。摘要「風扇 vs 溫度」那行：很燙時轉速低＝風扇沒認真轉（看 G-Helper 等工具的模式／風扇曲線）；很燙且轉很快＝散熱器不夠力（灰塵、散熱膏） |
 | CPU_Core / CPU_TjDist | **精準溫度模組**（可選，`RigDoc\lhm` 存在才有）：CPU 核心真實溫度、離降頻點（TjMax）幾度。有值時以它判斷 CPU 過熱，CPU_C 只當參考；AMD 等讀不到 TjMax 時 CPU_TjDist 空白 |
 
 **每小時所有程式統計**（1.0.3 起）：`logs\apps-YYYY-MM.csv`，一小時一支程式一行，欄位 `Hour,App,Seen,Logged,CpuAvg,CpuMax,RamAvgMB,RamMaxMB`（Seen＝這小時出現幾分鐘、Logged＝記了幾分鐘；CpuAvg 以 Logged 平均、RamAvgMB 以 Seen 平均＝開著時平均吃多少）。只留有份量的程式。不只前三名，長期看「哪支背景程式一直在吃」用這個；摘要「所有程式用量」那段已整理好。本小時還在累計的在 `logs\apps-hour.json`。

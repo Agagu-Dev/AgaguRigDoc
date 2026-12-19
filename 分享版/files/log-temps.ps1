@@ -145,8 +145,24 @@ if (Test-Path (Join-Path $PSScriptRoot 'lhm\LibreHardwareMonitorLib.dll')) {
     if ($null -ne $ct.TjDist) { $tjDist = [math]::Round($ct.TjDist) }
 }
 
+# 風扇轉速（ASUS 筆電）：ASUS WMI 的 DSTS 要 SYSTEM／管理員才讀得到，一般權限的即時頁和 AI 讀不到，所以在這裡記。
+# 回傳 0x0001xxxx：0x0001＝有這顆風扇，低 16 位元 ×100＝RPM（FA608PP 實測 0x00010022＝3400 RPM，數量級合理，還沒跟 G-Helper 逐一對過）。
+# 不是 ASUS、或沒有這顆風扇（回 0xFFFFFFFE 等）就留空；0 RPM（靜音模式停轉）照實記 0
+$fanC = ''; $fanG = ''
+$atk = Get-CimInstance -Namespace root/wmi -ClassName AsusAtkWmi_WMNB | Select-Object -First 1
+if ($atk) {
+    function Get-AsusFan($id) {
+        $r = Invoke-CimMethod -InputObject $atk -MethodName DSTS -Arguments @{ Device_ID = [uint32]$id }
+        if ($null -eq $r) { return '' }
+        $v = [uint32]$r.device_status
+        if (($v -shr 16) -eq 1) { ($v -band 0xFFFF) * 100 } else { '' }
+    }
+    $fanC = Get-AsusFan 0x00110013   # CPU 風扇
+    $fanG = Get-AsusFan 0x00110014   # 顯卡風扇
+}
+
 # 新欄位一律加在最後面，舊資料少的欄位讀起來就是空白
-$hdr = 'Time,SSD_C,SSD_MaxC,CPU_Load,GPU_C,GPU_Load,GPU_W,AC,Battery,FreeRAM_MB,CPU_C,CPU_Perf,TZ_Limit,CPU_Core,CPU_TjDist,GPU_State,Top_CPU,Top_RAM'
+$hdr = 'Time,SSD_C,SSD_MaxC,CPU_Load,GPU_C,GPU_Load,GPU_W,AC,Battery,FreeRAM_MB,CPU_C,CPU_Perf,TZ_Limit,CPU_Core,CPU_TjDist,GPU_State,Top_CPU,Top_RAM,CPU_Fan,GPU_Fan'
 if (-not (Test-Path $file)) {
     $hdr | Out-File $file -Encoding utf8
 } elseif ((Get-Content $file -TotalCount 1 -Encoding UTF8) -ne $hdr) {
@@ -154,6 +170,6 @@ if (-not (Test-Path $file)) {
     $all = @(Get-Content $file -Encoding UTF8); $all[0] = $hdr
     $all | Out-File $file -Encoding utf8
 }
-('{0:yyyy-MM-dd HH:mm:ss},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10},{11},{12},{13},{14},{15},{16},{17}' -f (Get-Date),
-    $ssd.Temperature, $ssd.TemperatureMax, $cpu, $gT, $gU, $gW, $ac, $batt, $freeMB, $cpuT, $cpuPerf, $tzLimit, $core, $tjDist, $gpuState, $topCpu, $topRam) |
+('{0:yyyy-MM-dd HH:mm:ss},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10},{11},{12},{13},{14},{15},{16},{17},{18},{19}' -f (Get-Date),
+    $ssd.Temperature, $ssd.TemperatureMax, $cpu, $gT, $gU, $gW, $ac, $batt, $freeMB, $cpuT, $cpuPerf, $tzLimit, $core, $tjDist, $gpuState, $topCpu, $topRam, $fanC, $fanG) |
     Out-File $file -Append -Encoding utf8

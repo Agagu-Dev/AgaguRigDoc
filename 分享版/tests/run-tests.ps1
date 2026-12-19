@@ -38,7 +38,7 @@ function Set-Profile([string]$json) {
     if ($json) { Save $p $json } else { Remove-Item $p -ErrorAction SilentlyContinue }
 }
 function Get-Thr { [IO.File]::ReadAllText((Join-Path $logs 'thresholds.json'), [Text.Encoding]::UTF8) | ConvertFrom-Json }
-$hdr = 'Time,SSD_C,SSD_MaxC,CPU_Load,GPU_C,GPU_Load,GPU_W,AC,Battery,FreeRAM_MB,CPU_C,CPU_Perf,TZ_Limit,CPU_Core,CPU_TjDist,GPU_State,Top_CPU,Top_RAM'
+$hdr = 'Time,SSD_C,SSD_MaxC,CPU_Load,GPU_C,GPU_Load,GPU_W,AC,Battery,FreeRAM_MB,CPU_C,CPU_Perf,TZ_Limit,CPU_Core,CPU_TjDist,GPU_State,Top_CPU,Top_RAM,CPU_Fan,GPU_Fan'
 # 最近幾分鐘的假記錄：$row 是 Time 之後的欄位
 # $gap：每幾分鐘一筆（睡眠待命時是 10）
 function Set-Rows([string]$row, [int]$count = 6, [int]$gap = 1) {
@@ -230,6 +230,8 @@ try {
     Check '新的一筆有最吃記憶體的程式' ($r[17] -match '^[^|:]+:\d+(\|[^|:]+:\d+){0,2}$') $lines[-1]
     $expState = if (Test-Path 'C:\Windows\System32\nvidia-smi.exe') { '^(on|sleep|battery)$' } else { '^igpu$' }
     Check '新的一筆有記顯卡狀態 GPU_State' ($r[15] -match $expState) $lines[-1]
+    # 風扇欄：一般權限讀不到 ASUS WMI（或不是 ASUS）→ 空白；讀得到時是整數 RPM
+    Check '風扇欄是空白或整數 RPM' (($r[18] -match '^\d*$') -and ($r[19] -match '^\d*$')) $lines[-1]
     if ($r[15] -eq 'igpu') { Check '內顯負載是 0～100 的整數（原始計數器算的）' ($r[5] -match '^\d+$' -and [int]$r[5] -le 100) $lines[-1] }
     . (Join-Path $src 'gpu-state.ps1')
     Check '顯卡負載：沒有起點資料回 null、空資料回 0' (($null -eq (Get-GpuLoad $null @{ x = @(1.0, 1.0) })) -and ((Get-GpuLoad @{} @{ x = @(1.0, 1.0) }) -eq 0)) ''
